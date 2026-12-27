@@ -1,4 +1,4 @@
-"""Build the skeleton and the lower covers for six servos, for both hands.
+"""Build the skeleton and the covers for six servos, for both hands.
 
 Usage: python build.py SOURCE_DIR OUT_DIR
 
@@ -11,6 +11,7 @@ from pathlib import Path
 from manifold3d import Manifold
 
 import dimensions as dim
+import extension
 from geometry import (
     above,
     below,
@@ -39,35 +40,61 @@ def ring_holder_block(top, bottom):
     )
 
 
-def build_tube_holders(source):
-    """Holders for the flexion tubes, with their passages cut out.
+def middle_holder_block(top, bottom):
+    """Rounded block around a piece of the middle finger tube.
 
-    In the original file the modifier that joins them to the skeleton has lost
-    its target, so they are added here.
+    The rounded back keeps it clear of the back cover.
+    """
+    body = rod(top, bottom, dim.MIDDLE_HOLDER_DIAMETER)
+    body = between(body, bottom[2], top[2])
+    return Manifold.batch_hull([body, body.translate((0, dim.MIDDLE_HOLDER_FOOT, 0))])
+
+
+def tube_drills(guide, holder_top, holder_stop, holder_bottom):
+    """The tube slides through the guide and ends at the stop in the holder."""
+    return [
+        rod(guide, holder_top, dim.GUIDE_DIAMETER),
+        rod(holder_top, holder_stop, dim.TUBE_DIAMETER),
+        rod(holder_stop, holder_bottom, dim.TENDON_HOLE_DIAMETER),
+    ]
+
+
+def build_tube_holders(source):
+    """Holders for the tubes, with their passages cut out.
+
+    In the original file the modifier that joins the flexion tube holders to the
+    skeleton has lost its target, so they are added here.
     """
     old_ring_points = (dim.OLD_RING_TUBE_POINT, dim.OLD_RING_PASSAGE_POINT)
     drills = [
-        shell
+        above(shell, dim.OLD_MIDDLE_HOLDER_TOP_Z)
         for name, old_ring_point in zip(("tubes", "tube_passages"), old_ring_points)
         for shell in load_shells(source / f"{name}.stl")
         if not contains(shell, old_ring_point)
     ]
-    ring_drills = [
-        rod(dim.RING_GUIDE_TOP, dim.RING_HOLDER_TOP, dim.GUIDE_DIAMETER),
-        rod(dim.RING_HOLDER_TOP, dim.RING_HOLDER_STOP, dim.TUBE_DIAMETER),
-        rod(dim.RING_HOLDER_STOP, dim.RING_HOLDER_BOTTOM, dim.TENDON_HOLE_DIAMETER),
-    ]
-    original = load(source / "tube_holders.stl")
-    fixed = union(
-        [
-            above(original, dim.MOVED_TUBE_HOLDER_TOP_Z),
-            ring_holder_block(dim.RING_GUIDE_TOP, dim.RING_GUIDE_BOTTOM),
-            ring_holder_block(dim.RING_HOLDER_TOP, dim.RING_HOLDER_BOTTOM),
-        ]
+    drills += tube_drills(
+        dim.RING_GUIDE_TOP,
+        dim.RING_HOLDER_TOP,
+        dim.RING_HOLDER_STOP,
+        dim.RING_HOLDER_BOTTOM,
     )
-    moved = below(original, dim.MOVED_TUBE_HOLDER_TOP_Z) - union(drills)
-    moved = moved.translate((dim.MOVED_TUBE_HOLDER_X, 0, 0))
-    return fixed - union(drills + ring_drills) + down(moved, dim.ADDED_LENGTH)
+    drills += tube_drills(
+        dim.MIDDLE_GUIDE_TOP,
+        dim.MIDDLE_HOLDER_TOP,
+        dim.MIDDLE_HOLDER_STOP,
+        dim.MIDDLE_HOLDER_BOTTOM,
+    )
+    drills.append(extension.build_drills())
+    original = load(source / "tube_holders.stl")
+    blocks = [
+        above(original, dim.OLD_MIDDLE_HOLDER_TOP_Z),
+        ring_holder_block(dim.RING_GUIDE_TOP, dim.RING_GUIDE_BOTTOM),
+        ring_holder_block(dim.RING_HOLDER_TOP, dim.RING_HOLDER_BOTTOM),
+        middle_holder_block(dim.MIDDLE_GUIDE_TOP, dim.MIDDLE_GUIDE_BOTTOM),
+        middle_holder_block(dim.MIDDLE_HOLDER_TOP, dim.MIDDLE_HOLDER_BOTTOM),
+        extension.build_holders(),
+    ]
+    return union(blocks) - union(drills)
 
 
 def build_spool_recesses():
@@ -127,7 +154,19 @@ def stretch_cover(shell):
 
 
 def build_cover_back(source):
-    return stretch_cover(load(source / "cover_back.stl")).simplify(dim.COVER_TOLERANCE)
+    cover = stretch_cover(load(source / "cover_back.stl"))
+    return (cover - extension.build_grooves()).simplify(dim.COVER_TOLERANCE)
+
+
+def build_upper_cover_back(source):
+    """Original cover with grooves for all tubes and for the extension tendons.
+
+    In the original the flexion tubes already cut into it.
+    """
+    cover = load(source / "cover_upper_back.stl")
+    flexion_tubes = load(source / "tubes.stl")
+    room = [flexion_tubes.translate((0, y, 0)) for y in dim.FLEXION_GROOVE_SHIFTS]
+    return cover - union([extension.build_grooves(), *room])
 
 
 def build_cover_front(source):
@@ -149,6 +188,7 @@ def main(source, out_dir):
         ),
         "lower-cover-back-6-servo": build_cover_back(source),
         "lower-cover-front-6-servo": build_cover_front(source),
+        "upper-cover-back-6-servo": build_upper_cover_back(source),
     }
     for name, solid in parts.items():
         save(solid, out_dir / "left" / f"{name}-left.stl")

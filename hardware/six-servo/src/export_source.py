@@ -29,6 +29,7 @@ PARTS = {
             "Boolean - 3DP Material Divider",
         ),
     ),
+    "cover_upper_back": ("Hand Back Cover - Safety", ()),
     "board_holder": ("PCB Holder V2 - Cutted", ()),
     "cable_holder": ("Cable Holder", ()),
     "tube_holders": ("PTFE Pipe Holders", ()),

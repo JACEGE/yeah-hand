@@ -42,12 +42,20 @@ OVERLAP = 0.01
 TEST_TOP_Z = -158.0
 TEST_BOTTOM_Z = SKELETON_CUT_Z - ADDED_LENGTH
 
-# The tube holder of the index/middle spool sits below this height and right of
-# this x. It moves down together with its spool.
-MOVED_TUBE_HOLDER_TOP_Z = -160.0
+# The original holder of the middle finger tube is below this height. It is replaced,
+# because it cuts into the back cover.
+OLD_MIDDLE_HOLDER_TOP_Z = -160.0
 
-# In the original this holder cuts into the back cover, so it moves inwards.
-MOVED_TUBE_HOLDER_X = -2.0
+# Flexion tube of the middle finger: a guide at the old position of the holder and
+# a new holder further down. Between them and the ring finger there is room for
+# the free flexion tendon of the index finger, which ends its tube higher up.
+MIDDLE_GUIDE_TOP = (26.6, -17.65, -165.0)
+MIDDLE_GUIDE_BOTTOM = (27.0, -17.65, -172.0)
+MIDDLE_HOLDER_TOP = (27.0, -17.65, -192.0)
+MIDDLE_HOLDER_STOP = (26.7, -17.65, -198.0)
+MIDDLE_HOLDER_BOTTOM = (26.6, -17.65, -204.0)
+MIDDLE_HOLDER_DIAMETER = 6.0
+MIDDLE_HOLDER_FOOT = 3.0  # towards the back plate
 
 # Flexion tube of the ring finger, as (x, y, z) points on its axis. It passes a
 # guide next to the holder of the little finger, runs past the little spool and
@@ -82,6 +90,10 @@ HOLDER_Y = (-20.8, -15.5)  # reaches 0.1 mm into the back plate
 # Largest deviation allowed when reducing the triangles of the covers.
 COVER_TOLERANCE = 0.01
 
+# The flexion tubes get room in the upper back cover by cutting them out shifted by
+# these distances in y.
+FLEXION_GROOVE_SHIFTS = (-0.4, 0.0, 1.5, 3.0)
+
 # Servo body (Waveshare ST3215) and the centre of the pocket.
 SERVO_LENGTH = 45.22
 SERVO_WIDTH = 24.72
@@ -91,6 +103,7 @@ POCKET_X = 0.05
 LOWER_BAY_Z = -222.52
 
 # Flexion tendons between the end of their tube and their spool.
+INDEX_TENDON_START = (20.4, -20.7, -131.3)
 LITTLE_TENDON_START = (2.7, -17.65, -156.76)
 SPOOL_X = -13.4
 FLEXION_GROOVE_RADIUS = 9.35
