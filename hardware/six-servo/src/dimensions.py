@@ -4,22 +4,25 @@ z points to the fingers and -y to the back of the hand. All values were
 measured on the skeleton of the original model.
 """
 
+# The original drives the ring and little finger from one "shared" servo bay. Here
+# the little finger keeps that bay, and the ring finger gets the new one below.
+
 # Bay centres in the original, halfway between the two screw rows of a servo.
-RING_BAY_Z = -172.22
+SHARED_BAY_Z = -172.22
 UPPER_BAY_Z = -197.09
 
-# Distance from the ring bay to the new bay, and so the added length of the hand.
-# The ring and little spools sit in one column, so this must be larger than the
+# Distance from the shared bay to the new bay, and so the added length of the
+# hand. The little and ring spools sit in one column, so this must be larger than the
 # outer diameter of a spool (24.9 mm, or 25.8 mm in the assembly model).
 ADDED_LENGTH = 27.0
 
-# Border between the ring bay and the bay below it, halfway between the screw
+# Border between the shared bay and the bay below it, halfway between the screw
 # rows of the two servos. The skeleton is cut here.
 SKELETON_CUT_Z = -184.65
 
-# The opening of the thumb servo starts just above this height, so the ring bay
-# is copied only up to here.
-RING_BAY_TOP_Z = -160.0
+# The opening of the thumb servo starts just above this height, so the shared
+# bay is copied only up to here.
+SHARED_BAY_TOP_Z = -160.0
 
 # The cover is cut above the board holder and below its upper pins, so that the
 # holder and all four pin pairs keep their shape.
@@ -28,7 +31,7 @@ COVER_CUT_Z = -159.0
 # Overlap between joined pieces, so that they fuse into one solid.
 OVERLAP = 0.01
 
-# Test print: the ring bay and the new bay.
+# Test print: the shared bay and the new bay.
 TEST_TOP_Z = -158.0
 TEST_BOTTOM_Z = SKELETON_CUT_Z - ADDED_LENGTH
 
@@ -38,6 +41,26 @@ MOVED_TUBE_HOLDER_TOP_Z = -160.0
 
 # In the original this holder cuts into the back cover, so it moves inwards.
 MOVED_TUBE_HOLDER_X = -2.0
+
+# Flexion tube of the ring finger, as (x, y, z) points on its axis. It passes a
+# guide next to the holder of the little finger, runs past the little spool and
+# ends in a holder of its own, which aims the tendon at the ring spool.
+RING_GUIDE_TOP = (12.2, -17.65, -144.0)
+RING_GUIDE_BOTTOM = (10.76, -17.65, -153.0)
+RING_HOLDER_TOP = (7.56, -17.65, -173.0)
+RING_HOLDER_STOP = (4.85, -17.65, -179.0)
+RING_HOLDER_BOTTOM = (3.5, -17.65, -182.0)
+
+# Any point inside the original ring tube, and inside its original passage. Both
+# are left out, because the tube no longer ends there.
+OLD_RING_TUBE_POINT = (-5.0, -20.0, -60.0)
+OLD_RING_PASSAGE_POINT = (10.67, -17.91, -149.0)
+
+TUBE_DIAMETER = 3.9  # press fit for a 4 mm tube, as in the original
+GUIDE_DIAMETER = 4.3  # the tube slides through
+TENDON_HOLE_DIAMETER = 3.4  # smaller than the tube, so that it stops here
+HOLDER_WIDTH = 6.4
+HOLDER_Y = (-20.8, -15.5)  # reaches 0.1 mm into the back plate
 
 # Largest deviation allowed when reducing the triangles of the covers.
 COVER_TOLERANCE = 0.01
@@ -49,3 +72,15 @@ POCKET_X = 0.05
 
 # Centre of the lowest servo bay in the original.
 LOWER_BAY_Z = -222.52
+
+# Flexion tendons between the end of their tube and their spool.
+LITTLE_TENDON_START = (2.7, -17.65, -156.76)
+SPOOL_X = -13.61
+FLEXION_GROOVE_RADIUS = 9.35
+TENDON_DIAMETER = 1.0
+
+# Servo screws in the back plate that the tendons pass.
+SCREW_X = -5.08
+SCREW_ROW_OFFSET = 10.25
+SCREW_HEAD_DIAMETER = 5.0
+SCREW_HEAD_Y = (-18.1, -15.6)

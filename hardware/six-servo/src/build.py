@@ -7,44 +7,77 @@ SOURCE_DIR holds the STL files written by export_source.py.
 import sys
 from pathlib import Path
 
+from manifold3d import Manifold
+
 import dimensions as dim
 from geometry import (
     above,
     below,
     between,
+    contains,
     down,
     extrude_section,
     load,
+    load_shells,
+    rod,
     save,
     union,
 )
 
 
+def ring_holder_block(top, bottom):
+    """Solid block around a piece of the ring tube, standing on the back plate."""
+    y_min, y_max = dim.HOLDER_Y
+    slab = Manifold.cube((dim.HOLDER_WIDTH, y_max - y_min, dim.OVERLAP))
+    return Manifold.batch_hull(
+        [
+            slab.translate((x - dim.HOLDER_WIDTH / 2, y_min, z))
+            for x, _, z in (top, bottom)
+        ]
+    )
+
+
 def build_tube_holders(source):
-    """Tube holders with their tendon passages cut out.
+    """Holders for the flexion tubes, with their passages cut out.
 
     In the original file the modifier that joins them to the skeleton has lost
     its target, so they are added here.
     """
-    holders = load(source / "tube_holders.stl")
-    drill = load(source / "tubes.stl") + load(source / "tube_passages.stl")
-    drilled = holders - drill
-    fixed = above(drilled, dim.MOVED_TUBE_HOLDER_TOP_Z)
-    moved = below(drilled, dim.MOVED_TUBE_HOLDER_TOP_Z)
+    old_ring_points = (dim.OLD_RING_TUBE_POINT, dim.OLD_RING_PASSAGE_POINT)
+    drills = [
+        shell
+        for name, old_ring_point in zip(("tubes", "tube_passages"), old_ring_points)
+        for shell in load_shells(source / f"{name}.stl")
+        if not contains(shell, old_ring_point)
+    ]
+    ring_drills = [
+        rod(dim.RING_GUIDE_TOP, dim.RING_HOLDER_TOP, dim.GUIDE_DIAMETER),
+        rod(dim.RING_HOLDER_TOP, dim.RING_HOLDER_STOP, dim.TUBE_DIAMETER),
+        rod(dim.RING_HOLDER_STOP, dim.RING_HOLDER_BOTTOM, dim.TENDON_HOLE_DIAMETER),
+    ]
+    original = load(source / "tube_holders.stl")
+    fixed = union(
+        [
+            above(original, dim.MOVED_TUBE_HOLDER_TOP_Z),
+            ring_holder_block(dim.RING_GUIDE_TOP, dim.RING_GUIDE_BOTTOM),
+            ring_holder_block(dim.RING_HOLDER_TOP, dim.RING_HOLDER_BOTTOM),
+        ]
+    )
+    moved = below(original, dim.MOVED_TUBE_HOLDER_TOP_Z) - union(drills)
     moved = moved.translate((dim.MOVED_TUBE_HOLDER_X, 0, 0))
-    return fixed + down(moved, dim.ADDED_LENGTH)
+    return fixed - union(drills + ring_drills) + down(moved, dim.ADDED_LENGTH)
 
 
 def build_skeleton(source):
-    """Insert a copy of the ring bay below the ring bay."""
+    """Insert a copy of the shared bay below it."""
     original = load(source / "skeleton.stl")
     cut = dim.SKELETON_CUT_Z
-    bay = between(original, cut - dim.OVERLAP, dim.RING_BAY_TOP_Z)
-    # Fills the space between the copied bay and the ring bay.
+    bay = between(original, cut - dim.OVERLAP, dim.SHARED_BAY_TOP_Z)
+    # Fills the space between the copied bay and the shared bay.
     bridge = extrude_section(
         original,
         cut + dim.OVERLAP,
-        dim.RING_BAY_TOP_Z - dim.ADDED_LENGTH - dim.OVERLAP,
+        dim.SHARED_BAY_TOP_Z - dim.ADDED_LENGTH - dim.OVERLAP,
         cut + dim.OVERLAP,
     )
     return union(

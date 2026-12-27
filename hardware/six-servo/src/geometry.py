@@ -7,8 +7,11 @@ from manifold3d import Manifold, Mesh, OpType
 MIN_SHELL_VOLUME = 0.01  # mm3
 
 
-def load(path):
-    """Load an STL as one solid, closing open shells and dropping empty ones."""
+def load_shells(path):
+    """Load an STL as a list of solids.
+
+    Open shells are closed and empty ones are dropped.
+    """
     shells = []
     for shell in trimesh.load(path).split(only_watertight=False):
         if not shell.is_watertight:
@@ -21,7 +24,12 @@ def load(path):
             Mesh(shell.vertices.astype(np.float32), shell.faces.astype(np.uint32))
         )
         shells.append(solid)
-    return union(shells)
+    return shells
+
+
+def load(path):
+    """Load an STL as one solid."""
+    return union(load_shells(path))
 
 
 def save(solid, path):
@@ -31,6 +39,19 @@ def save(solid, path):
 
 def union(solids):
     return Manifold.batch_boolean(solids, OpType.Add)
+
+
+def contains(solid, point):
+    """Whether the bounding box of the solid contains the point."""
+    box = solid.bounding_box()
+    return all(box[i] <= point[i] <= box[i + 3] for i in range(3))
+
+
+def rod(start, end, diameter):
+    """Round rod between two points."""
+    radius = diameter / 2
+    ball = Manifold.sphere(radius, 48)
+    return Manifold.batch_hull([ball.translate(start), ball.translate(end)])
 
 
 def above(solid, z):

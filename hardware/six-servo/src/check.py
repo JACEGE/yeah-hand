@@ -5,13 +5,14 @@ Usage: python check.py SOURCE_DIR STL_DIR
 Prints the clearances and exits with an error if a part collides, is not one
 closed solid, or has less clearance than MIN_GAP.
 """
+import math
 import sys
 from pathlib import Path
 
 from manifold3d import Manifold
 
 import dimensions as dim
-from geometry import between, down, load
+from geometry import between, down, load, rod, union
 
 MIN_GAP = 0.5  # mm
 SEARCH_LENGTH = 20.0  # mm, gaps above this are reported as this value
@@ -51,8 +52,8 @@ def servo_bodies():
     y_min, y_max = SERVO_BODY_Y
     box = Manifold.cube((dim.SERVO_LENGTH, y_max - y_min, dim.SERVO_WIDTH))
     centres = {
-        "ring servo": dim.RING_BAY_Z,
-        "little servo": dim.RING_BAY_Z - step,
+        "little servo": dim.SHARED_BAY_Z,
+        "ring servo": dim.SHARED_BAY_Z - step,
         "upper index/middle servo": dim.UPPER_BAY_Z - step,
         "lower index/middle servo": dim.LOWER_BAY_Z - step,
     }
@@ -64,22 +65,65 @@ def servo_bodies():
 
 
 def spool_assemblies(source):
-    """Two-part spools at their new positions; the little finger is a copy."""
+    """Two-part spools at their new positions; the ring spool is a copy."""
     step = dim.ADDED_LENGTH
     # The same mesh also holds the spool of the thumb servo, on the front.
     large = load(source / "flexion_spools.stl").trim_by_plane((0, -1, 0), 0)
-    ring = load(source / "spool_ring.stl") + between(large, -186.0, -159.0)
-    ring = ring.trim_by_plane((-1, 0, 0), 0)
+    little = load(source / "spool_ring.stl") + between(large, -186.0, -159.0)
+    little = little.trim_by_plane((-1, 0, 0), 0)
     index_middle = (
         load(source / "spool_upper.stl")
         + load(source / "spool_lower.stl")
         + large.trim_by_plane((1, 0, 0), 0)
     )
     return {
-        "ring spool": ring,
-        "little spool": down(ring, step),
+        "little spool": little,
+        "ring spool": down(little, step),
         "index/middle spools": down(index_middle, step),
     }
+
+
+def flexion_tendon(start, spool_z):
+    """Straight tendon from the end of its tube to its spool.
+
+    It touches the flexion groove on the side of the index finger.
+    """
+    x, y, z = start
+    dx, dz = x - dim.SPOOL_X, z - spool_z
+    radius = dim.FLEXION_GROOVE_RADIUS + dim.TENDON_DIAMETER / 2
+    angle = math.atan2(dz, dx) - math.acos(radius / math.hypot(dx, dz))
+    end = (dim.SPOOL_X + radius * math.cos(angle), y, spool_z + radius * math.sin(angle))
+    return rod(start, end, dim.TENDON_DIAMETER)
+
+
+def screw_heads():
+    """Heads of the servo screws next to the little and ring spools."""
+    y_min, y_max = dim.SCREW_HEAD_Y
+    head = Manifold.cylinder(y_max - y_min, dim.SCREW_HEAD_DIAMETER / 2)
+    head = head.rotate((90, 0, 0)).translate((dim.SCREW_X, y_max, 0))
+    return union(
+        [
+            head.translate((0, 0, bay + offset))
+            for bay in (dim.SHARED_BAY_Z, dim.SHARED_BAY_Z - dim.ADDED_LENGTH)
+            for offset in (-dim.SCREW_ROW_OFFSET, dim.SCREW_ROW_OFFSET)
+        ]
+    )
+
+
+def check_tendons(skeleton, spools):
+    """Check that the little and ring finger run fully apart."""
+    ring_z = dim.SHARED_BAY_Z - dim.ADDED_LENGTH
+    little = flexion_tendon(dim.LITTLE_TENDON_START, dim.SHARED_BAY_Z)
+    ring = flexion_tendon(dim.RING_HOLDER_BOTTOM, ring_z)
+    ring_tube = rod(dim.RING_GUIDE_BOTTOM, dim.RING_HOLDER_TOP, dim.TUBE_DIAMETER)
+    check_gap("ring tendon to little spool", ring, spools["little spool"])
+    check_gap("ring tube to little spool", ring_tube, spools["little spool"])
+    check_gap("ring tube to little tendon", ring_tube, little)
+    check_gap("ring tendon to little tendon", ring, little)
+    check_gap("ring tendon to index/middle spools", ring, spools["index/middle spools"])
+    for name, tendon in (("little", little), ("ring", ring)):
+        check_gap(f"{name} tendon to screw heads", tendon, screw_heads())
+        check_gap(f"{name} tendon to skeleton", tendon, skeleton)
 
 
 def main(source, stl_dir):
@@ -92,7 +136,7 @@ def main(source, stl_dir):
     skeleton = parts["skeleton-6-servo"]
     cover_back = parts["lower-cover-back-6-servo"]
     original = load(source / "skeleton.stl")
-    bay = between(original, dim.SKELETON_CUT_Z + 0.1, dim.RING_BAY_TOP_Z - 0.1)
+    bay = between(original, dim.SKELETON_CUT_Z + 0.1, dim.SHARED_BAY_TOP_Z - 0.1)
     bottom = bay.bounding_box()[2] - dim.ADDED_LENGTH
     top = bay.bounding_box()[5] - dim.ADDED_LENGTH
     # Tube holders stand behind the back plate, so compare the skeleton only.
@@ -100,7 +144,7 @@ def main(source, stl_dir):
     bay = down(bay, dim.ADDED_LENGTH).trim_by_plane((0, 1, 0), -15.0)
     difference = ((copy - bay) + (bay - copy)).volume()
     report(
-        "new bay against ring bay, difference",
+        "new bay against shared bay, difference",
         difference,
         "mm3",
         difference < MAX_BAY_DIFFERENCE,
@@ -117,8 +161,11 @@ def main(source, stl_dir):
             check_gap(f"{first} to {second}", spools[first], spools[second])
         check_gap(f"{first} to back cover", spools[first], cover_back)
 
-    ring = spools["ring spool"]
-    check_no_added_overlap("ring spool in skeleton", (ring, skeleton), (ring, original))
+    little = spools["little spool"]
+    check_no_added_overlap(
+        "little spool in skeleton", (little, skeleton), (little, original)
+    )
+    check_tendons(skeleton, spools)
     for side in ("back", "front"):
         check_no_added_overlap(
             f"{side} cover in skeleton",
