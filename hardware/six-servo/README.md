@@ -9,8 +9,9 @@ its two servos for flexion and rotation.
 
 ![Back of the right-hand skeleton with four servos at the wrist](assembly.png)
 
-*Right hand, seen from the back. Red: little finger. Yellow: ring finger with the new servo. Blue: index and middle
-finger. The tubes shown are the flexion tubes of the little and ring finger.*
+*Right hand, seen from the back. Red: little finger. Yellow: ring finger with the
+new servo. Blue: middle finger. Green: index finger. Every finger has one tube for
+the flexion tendon and one for the extension tendon.*
 
 ## Parts
 
@@ -23,13 +24,12 @@ There is a set for each hand, in `stl/right` and `stl/left`. The file names end 
 | `skeleton-6-servo` | skeleton | 83 x 72 x 218 |
 | `lower-cover-back-6-servo` | lower back cover | 90 x 44 x 140 |
 | `lower-cover-front-6-servo` | lower front cover | 90 x 44 x 140 |
+| `upper-cover-back-6-servo` | upper back cover | 89 x 49 x 102 |
 
-You also need a sixth servo, a second set of the two-part spool, and longer
-Bowden tubes for the ring, index and middle finger. The holders fit tubes with an
-outer diameter of 4 mm, not the 3 mm tubes in the current parts list. All other
-parts stay the same.
+You also need a sixth servo and a second set of the two-part spool. All other parts
+stay the same.
 
-The palm, the thumb base and the upper cover also differ between the hands. Use the
+The palm and the thumb base also differ between the hands. Use the
 original parts for the hand you build. The fingers, the spools and the flange are
 the same for both.
 
@@ -47,12 +47,47 @@ Changed on 2026-12-27:
 - The back plate has a shallow round pocket around each of the four flange
   openings. Without it, the rim of the spool would rub on the plate.
 - The holders for the Bowden tubes are joined to the skeleton. In the source
-  file they are separate objects. The lowest holder also moves 2 mm inwards,
-  because it cut into the back cover.
+  file they are separate objects.
+- The lowest holder, for the middle finger, is replaced by a guide and a slimmer
+  holder, because it cut into the back cover.
+- Each finger gets two holders for the tube of its extension tendon. The original
+  file has none.
 - Both lower covers are 27 mm longer. The board holder is unchanged.
+- Both back covers have grooves on the inside for the tubes. In the original file
+  the flexion tubes already cut into the upper one.
 - The source file is a left hand. The right hand is its mirror image. The servos
   are not mirrored but turned around, as in the index and middle bays of the
   original.
+
+## Tubes and tendons
+
+Use PTFE tube with an **outer diameter of 4 mm** and an inner diameter of 2 mm for all
+eight tubes, as sold for 3D printers. The holders of the original file are made for 4 mm. The
+3 mm tube in the current parts list is probably for a later release. It would be loose
+here and would slip through the stops.
+
+| Finger | Extension tube |
+|---|---|
+| Little | 60 mm |
+| Ring | 57 mm |
+| Middle | 101 mm |
+| Index | 119 mm |
+
+Cut the tubes a little longer and shorten them to fit. The order matters where they
+cross:
+
+1. Put in the four flexion tubes first.
+2. Then push each extension tube into both of its holders until it rests on the stops.
+3. Lead the extension tendon from the small hole in the back of the finger seat
+   into the tube.
+4. At the wrist, lead it over the top of the narrow part of the spool, so that it winds
+   against the flexion tendon. The tendon of the ring finger passes next to the narrow part of
+   the little finger spool, and the tendon of the middle finger passes the index
+   finger spool in the same way.
+
+`src/check.py` checks these paths against the skeleton, the covers, the spools and each
+other. The tubes are modelled as fixed curves. Real tubes will lie a little
+differently, and neighbours may touch.
 
 ## Servo fit
 
@@ -93,11 +128,6 @@ The model does not show print tolerances or how stiff the cables are.
   within a small print whether your printer keeps the clearances above.
 - The base is Rebelia V2, which is Yeah Hand v1.0. The fit with parts from later
   releases has not been checked.
-- The source file does not contain the tubes for the extension tendons, for any
-  finger, so the skeleton has no holders for them. For the ring and little finger
-  there is room to lead each tube down on the side of the index finger and to
-  bring the tendon over the top of the narrow part of its spool. It then winds
-  against the flexion tendon.
 - The firmware does not support the sixth servo yet. It has a setting for the left
   or right hand.
 
