@@ -13,9 +13,14 @@ measured on the skeleton of the original model.
 SHARED_BAY_Z = -172.22
 UPPER_BAY_Z = -197.09
 
-# Distance from the shared bay to the new bay, and so the added length of the
-# hand. The little and ring spools sit in one column, so this must be larger than the
-# outer diameter of a spool (24.9 mm, or 25.8 mm in the assembly model).
+# Distance from the shared bay to the new bay. The little and ring spools sit in
+# one column, so this must be larger than the outer diameter of a spool (24.9 mm,
+# or 25.8 mm in the assembly model).
+NEW_BAY_DISTANCE = 26.6
+
+# Added length of the hand. The bays below move down by this much. It is larger
+# than the distance above, because the original leaves only 0.15 mm between the
+# servos of the shared bay and the bay below it.
 ADDED_LENGTH = 27.0
 
 # Border between the shared bay and the bay below it, halfway between the screw
@@ -53,6 +58,16 @@ RING_HOLDER_TOP = (7.56, -17.65, -173.0)
 RING_HOLDER_STOP = (4.85, -17.65, -179.0)
 RING_HOLDER_BOTTOM = (3.5, -17.65, -182.0)
 
+# Axes of the servo flanges, from the screw holes and the Waveshare drawing.
+SHARED_FLANGE_X = -13.4
+TURNED_FLANGE_X = 13.8
+
+# Recess around each flange opening. The lower rim of a spool reaches 0.6 mm into
+# the back plate and is slightly larger than the opening.
+SPOOL_RIM_RADIUS = 10.44
+SPOOL_RECESS_RADIUS = 11.0
+SPOOL_RECESS_Y = (-16.0, -14.4)
+
 # Any point inside the original ring tube, and inside its original passage. Both
 # are left out, because the tube no longer ends there.
 OLD_RING_TUBE_POINT = (-5.0, -20.0, -60.0)
@@ -68,8 +83,8 @@ HOLDER_Y = (-20.8, -15.5)  # reaches 0.1 mm into the back plate
 COVER_TOLERANCE = 0.01
 
 # Servo body (Waveshare ST3215) and the centre of the pocket.
-SERVO_LENGTH = 45.2
-SERVO_WIDTH = 24.7
+SERVO_LENGTH = 45.22
+SERVO_WIDTH = 24.72
 POCKET_X = 0.05
 
 # Centre of the lowest servo bay in the original.
@@ -77,7 +92,7 @@ LOWER_BAY_Z = -222.52
 
 # Flexion tendons between the end of their tube and their spool.
 LITTLE_TENDON_START = (2.7, -17.65, -156.76)
-SPOOL_X = -13.61
+SPOOL_X = -13.4
 FLEXION_GROOVE_RADIUS = 9.35
 TENDON_DIAMETER = 1.0
 

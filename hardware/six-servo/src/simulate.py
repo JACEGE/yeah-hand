@@ -52,7 +52,7 @@ FINGERS = {
     },
     "ring": {
         "colour": "0.95 0.75 0.1 1",
-        "spool_z": dim.SHARED_BAY_Z - dim.ADDED_LENGTH,
+        "spool_z": dim.SHARED_BAY_Z - dim.NEW_BAY_DISTANCE,
         "tube": [
             (-9.1, 7.9, -52), (-9.2, 1.9, -67), (-9.2, -11.8, -73),
             (-9.2, -15.4, -85), (-7.6, -18.3, -97), (-1.5, -20.2, -108),

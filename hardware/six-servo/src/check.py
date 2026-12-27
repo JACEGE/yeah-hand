@@ -79,7 +79,7 @@ def servo_bodies():
     box = Manifold.cube((dim.SERVO_LENGTH, y_max - y_min, dim.SERVO_WIDTH))
     centres = {
         "little servo": dim.SHARED_BAY_Z,
-        "ring servo": dim.SHARED_BAY_Z - step,
+        "ring servo": dim.SHARED_BAY_Z - dim.NEW_BAY_DISTANCE,
         "upper index/middle servo": dim.UPPER_BAY_Z - step,
         "lower index/middle servo": dim.LOWER_BAY_Z - step,
     }
@@ -104,7 +104,7 @@ def spool_assemblies(source):
     )
     return {
         "little spool": little,
-        "ring spool": down(little, step),
+        "ring spool": down(little, dim.NEW_BAY_DISTANCE),
         "index/middle spools": down(index_middle, step),
     }
 
@@ -130,7 +130,7 @@ def screw_heads():
     return union(
         [
             head.translate((0, 0, bay + offset))
-            for bay in (dim.SHARED_BAY_Z, dim.SHARED_BAY_Z - dim.ADDED_LENGTH)
+            for bay in (dim.SHARED_BAY_Z, dim.SHARED_BAY_Z - dim.NEW_BAY_DISTANCE)
             for offset in (-dim.SCREW_ROW_OFFSET, dim.SCREW_ROW_OFFSET)
         ]
     )
@@ -138,7 +138,7 @@ def screw_heads():
 
 def check_tendons(skeleton, spools):
     """Check that the little and ring finger run fully apart."""
-    ring_z = dim.SHARED_BAY_Z - dim.ADDED_LENGTH
+    ring_z = dim.SHARED_BAY_Z - dim.NEW_BAY_DISTANCE
     little = flexion_tendon(dim.LITTLE_TENDON_START, dim.SHARED_BAY_Z)
     ring = flexion_tendon(dim.RING_HOLDER_BOTTOM, ring_z)
     ring_tube = rod(dim.RING_GUIDE_BOTTOM, dim.RING_HOLDER_TOP, dim.TUBE_DIAMETER)
@@ -174,11 +174,13 @@ def main(source, stl_dir):
     cover_back = parts["lower-cover-back-6-servo"]
     original = load(source / "skeleton.stl")
     bay = between(original, dim.SKELETON_CUT_Z + 0.1, dim.SHARED_BAY_TOP_Z - 0.1)
-    bottom = bay.bounding_box()[2] - dim.ADDED_LENGTH
-    top = bay.bounding_box()[5] - dim.ADDED_LENGTH
-    # Tube holders stand behind the back plate, so compare the skeleton only.
-    copy = between(skeleton, bottom, top).trim_by_plane((0, 1, 0), -15.0)
-    bay = down(bay, dim.ADDED_LENGTH).trim_by_plane((0, 1, 0), -15.0)
+    bottom = bay.bounding_box()[2] - dim.NEW_BAY_DISTANCE
+    top = bay.bounding_box()[5] - dim.NEW_BAY_DISTANCE
+    # The tube holders and spool recesses are on the outside of the back plate, so
+    # compare only the inside.
+    inside = ((0, 1, 0), dim.SPOOL_RECESS_Y[1])
+    copy = between(skeleton, bottom, top).trim_by_plane(*inside)
+    bay = down(bay, dim.NEW_BAY_DISTANCE).trim_by_plane(*inside)
     difference = volume_difference(copy, bay)
     report(
         "new bay against shared bay, difference",

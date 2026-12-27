@@ -70,27 +70,51 @@ def build_tube_holders(source):
     return fixed - union(drills + ring_drills) + down(moved, dim.ADDED_LENGTH)
 
 
+def build_spool_recesses():
+    """Round pockets that keep the spools clear of the back plate."""
+    y_min, y_max = dim.SPOOL_RECESS_Y
+    pocket = Manifold.cylinder(
+        y_max - y_min, dim.SPOOL_RECESS_RADIUS, quality=96
+    )
+    pocket = pocket.rotate((90, 0, 0)).translate((0, y_max, 0))
+    centres = (
+        (dim.SHARED_FLANGE_X, dim.SHARED_BAY_Z),
+        (dim.SHARED_FLANGE_X, dim.SHARED_BAY_Z - dim.NEW_BAY_DISTANCE),
+        (dim.TURNED_FLANGE_X, dim.UPPER_BAY_Z - dim.ADDED_LENGTH),
+        (dim.TURNED_FLANGE_X, dim.LOWER_BAY_Z - dim.ADDED_LENGTH),
+    )
+    return union([pocket.translate((x, 0, z)) for x, z in centres])
+
+
 def build_skeleton(source):
     """Insert a copy of the shared bay below it."""
     original = load(source / "skeleton.stl")
     cut = dim.SKELETON_CUT_Z
     bay = between(original, cut - dim.OVERLAP, dim.SHARED_BAY_TOP_Z)
-    # Fills the space between the copied bay and the shared bay.
-    bridge = extrude_section(
-        original,
-        cut + dim.OVERLAP,
-        dim.SHARED_BAY_TOP_Z - dim.ADDED_LENGTH - dim.OVERLAP,
-        cut + dim.OVERLAP,
-    )
-    return union(
+    # Fill the spaces above and below the copied bay.
+    bridges = [
+        extrude_section(original, cut + dim.OVERLAP, bottom, top)
+        for bottom, top in (
+            (
+                dim.SHARED_BAY_TOP_Z - dim.NEW_BAY_DISTANCE - dim.OVERLAP,
+                cut + dim.OVERLAP,
+            ),
+            (
+                cut - dim.ADDED_LENGTH - dim.OVERLAP,
+                cut - dim.NEW_BAY_DISTANCE + dim.OVERLAP,
+            ),
+        )
+    ]
+    solid = union(
         [
             above(original, cut),
-            bridge,
-            down(bay, dim.ADDED_LENGTH),
+            *bridges,
+            down(bay, dim.NEW_BAY_DISTANCE),
             down(below(original, cut), dim.ADDED_LENGTH),
             build_tube_holders(source),
         ]
     )
+    return solid - build_spool_recesses()
 
 
 def stretch_cover(shell):
