@@ -1,8 +1,9 @@
-"""Build the skeleton and the lower covers for six servos.
+"""Build the skeleton and the lower covers for six servos, for both hands.
 
 Usage: python build.py SOURCE_DIR OUT_DIR
 
-SOURCE_DIR holds the STL files written by export_source.py.
+SOURCE_DIR holds the STL files written by export_source.py. The original model is a
+left hand. The right hand is its mirror image.
 """
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ from geometry import (
     extrude_section,
     load,
     load_shells,
+    mirror_side,
     rod,
     save,
     union,
@@ -113,7 +115,8 @@ def build_cover_front(source):
 
 def main(source, out_dir):
     source, out_dir = Path(source), Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    for side in ("left", "right"):
+        (out_dir / side).mkdir(parents=True, exist_ok=True)
     skeleton = build_skeleton(source)
     parts = {
         "skeleton-6-servo": skeleton,
@@ -124,7 +127,8 @@ def main(source, out_dir):
         "lower-cover-front-6-servo": build_cover_front(source),
     }
     for name, solid in parts.items():
-        save(solid, out_dir / f"{name}.stl")
+        save(solid, out_dir / "left" / f"{name}-left.stl")
+        save(mirror_side(solid), out_dir / "right" / f"{name}-right.stl")
         size = [b - a for a, b in zip(solid.bounding_box()[:3], solid.bounding_box()[3:])]
         print(f"{name}: {size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} mm")
 

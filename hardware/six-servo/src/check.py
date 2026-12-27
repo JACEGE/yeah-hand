@@ -3,7 +3,8 @@
 Usage: python check.py SOURCE_DIR STL_DIR
 
 Prints the clearances and exits with an error if a part collides, is not one
-closed solid, or has less clearance than MIN_GAP.
+closed solid, has less clearance than MIN_GAP, or if the right hand is
+not the mirror image of the left hand. The clearances are measured on the left.
 """
 import math
 import sys
@@ -12,11 +13,12 @@ from pathlib import Path
 from manifold3d import Manifold
 
 import dimensions as dim
-from geometry import between, down, load, rod, union
+from geometry import between, down, load, mirror_side, rod, union
 
 MIN_GAP = 0.5  # mm
 SEARCH_LENGTH = 20.0  # mm, gaps above this are reported as this value
 MAX_BAY_DIFFERENCE = 1.0  # mm3
+MAX_MIRROR_DIFFERENCE = 1.0  # mm3
 # The original assembly model has a few small overlaps, for example between the
 # spools and the back plate. The new parts must not add to them.
 MAX_ADDED_OVERLAP = 0.1  # mm3
@@ -29,6 +31,30 @@ def report(name, value, unit, passed):
     print(f"{'ok  ' if passed else 'FAIL'} {name}: {value:.2f} {unit}")
     if not passed:
         failures.append(name)
+
+
+def volume_difference(a, b):
+    return abs((a - b).volume()) + abs((b - a).volume())
+
+
+def check_servo_fits_both_ways(original):
+    """Check that a servo can be mounted in a mirrored bay.
+
+    A servo cannot be mirrored, only turned around. The original already has
+    turned servos: the screw holes of its upper index/middle bay must be the
+    mirror image of those in the shared bay.
+    """
+    hole = Manifold.cylinder(1.0, dim.SCREW_HOLE_RADIUS - 0.1).rotate((90, 0, 0))
+    blocked = 0.0
+    for x in dim.SCREW_COLUMNS_X:
+        for offset in (-dim.SCREW_ROW_OFFSET, dim.SCREW_ROW_OFFSET):
+            shared = hole.translate((x, dim.BACK_PLATE_Y, dim.SHARED_BAY_Z + offset))
+            turned_x = dim.TURNED_SCREW_SHIFT_X - x
+            turned = hole.translate(
+                (turned_x, dim.BACK_PLATE_Y, dim.UPPER_BAY_Z + offset)
+            )
+            blocked += ((shared + turned) ^ original).volume()
+    report("screw holes of a turned servo, blocked", blocked, "mm3", blocked == 0)
 
 
 def check_gap(name, a, b):
@@ -100,7 +126,7 @@ def screw_heads():
     """Heads of the servo screws next to the little and ring spools."""
     y_min, y_max = dim.SCREW_HEAD_Y
     head = Manifold.cylinder(y_max - y_min, dim.SCREW_HEAD_DIAMETER / 2)
-    head = head.rotate((90, 0, 0)).translate((dim.SCREW_X, y_max, 0))
+    head = head.rotate((90, 0, 0)).translate((dim.SCREW_COLUMNS_X[0], y_max, 0))
     return union(
         [
             head.translate((0, 0, bay + offset))
@@ -128,10 +154,21 @@ def check_tendons(skeleton, spools):
 
 def main(source, stl_dir):
     source, stl_dir = Path(source), Path(stl_dir)
-    parts = {path.stem: load(path) for path in sorted(stl_dir.glob("*.stl"))}
-    for name, solid in parts.items():
+    parts = {}
+    for path in sorted((stl_dir / "left").glob("*.stl")):
+        name = path.stem.removesuffix("-left")
+        solid = parts[name] = load(path)
         pieces = len(solid.decompose())
         report(f"{name}, separate pieces", pieces, "", pieces == 1)
+        mirrored = mirror_side(load(stl_dir / "right" / f"{name}-right.stl"))
+        difference = volume_difference(solid, mirrored)
+        report(
+            f"{name}, left against right, difference",
+            difference,
+            "mm3",
+            difference < MAX_MIRROR_DIFFERENCE,
+        )
+    check_servo_fits_both_ways(load(source / "skeleton.stl"))
 
     skeleton = parts["skeleton-6-servo"]
     cover_back = parts["lower-cover-back-6-servo"]
@@ -142,7 +179,7 @@ def main(source, stl_dir):
     # Tube holders stand behind the back plate, so compare the skeleton only.
     copy = between(skeleton, bottom, top).trim_by_plane((0, 1, 0), -15.0)
     bay = down(bay, dim.ADDED_LENGTH).trim_by_plane((0, 1, 0), -15.0)
-    difference = ((copy - bay) + (bay - copy)).volume()
+    difference = volume_difference(copy, bay)
     report(
         "new bay against shared bay, difference",
         difference,

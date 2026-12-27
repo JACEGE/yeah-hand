@@ -70,6 +70,11 @@ def down(solid, distance):
     return solid.translate((0, 0, -distance))
 
 
+def mirror_side(solid):
+    """Turn a part of the left hand into one of the right hand, or back."""
+    return solid.mirror((1, 0, 0))
+
+
 def extrude_section(solid, z_section, z_min, z_max):
     """Extrude the cross-section at z_section from z_min to z_max."""
     section = solid.slice(z_section)

@@ -1,6 +1,6 @@
 """Simulate the little and ring finger, each on its own servo, in MuJoCo.
 
-Usage: python simulate.py SOURCE_DIR STL_DIR [VIDEO.mp4]
+Usage: python simulate.py SOURCE_DIR STL_DIR left|right [VIDEO.mp4]
 
 Each finger has three hinges and two tendons. A tendon can only pull: its free
 length follows the angle of its spool, and the finger moves by itself. The
@@ -81,8 +81,17 @@ MAX_CROSS_MOTION_DEG = 1.0
 FRAMES_PER_SECOND = 25
 
 
-def text(point):
-    return " ".join(f"{value * MM:.5f}" for value in point)
+class Side:
+    """Writes positions and meshes of the left hand for the chosen hand."""
+
+    def __init__(self, name):
+        self.name = name
+        self.sign = {"left": 1, "right": -1}[name]
+        self.mesh_scale = f"{self.sign * MM} {MM} {MM}"
+
+    def text(self, point):
+        x, y, z = point
+        return " ".join(f"{value * MM:.5f}" for value in (self.sign * x, y, z))
 
 
 def bones(source, finger):
@@ -92,8 +101,9 @@ def bones(source, finger):
     return sorted(shells, key=lambda shell: shell.bounds[0][2])
 
 
-def finger_xml(source, mesh_dir, finger):
+def finger_xml(source, mesh_dir, finger, side):
     """Bodies, tendons and meshes of one finger."""
+    text = side.text
     spec = FINGERS[finger]
     base, *moving = bones(source, finger)
     x = float(base.bounds[:, 0].mean())
@@ -109,7 +119,7 @@ def finger_xml(source, mesh_dir, finger):
         name = f"{finger}{i}"
         bone.export(mesh_dir / f"{name}.stl")
         low, high = bone.bounds[0][2], bone.bounds[1][2]
-        assets += f'<mesh name="{name}" file="{name}.stl" scale="{MM} {MM} {MM}"/>'
+        assets += f'<mesh name="{name}" file="{name}.stl" scale="{side.mesh_scale}"/>'
         # The tendon runs through two canals and is tied to the tip bone.
         heights = [low + canal[0]]
         if canal[1] is not None:
@@ -159,24 +169,27 @@ def finger_xml(source, mesh_dir, finger):
     spool_name = f"{finger}_spool"
     centre = (dim.SPOOL_X, 0, spec["spool_z"])
     assets += (
-        f'<mesh name="{spool_name}" file="{spool_name}.stl" scale="{MM} {MM} {MM}"/>'
+        f'<mesh name="{spool_name}" file="{spool_name}.stl" scale="{side.mesh_scale}"/>'
     )
     bodies += f"""
         <body name="{spool_name}" pos="{text(centre)}">
-          <joint name="{spool_name}" axis="0 1 0" range="-360 360"/>
+          <joint name="{spool_name}" axis="0 {side.sign} 0" range="-360 360"/>
           <geom type="mesh" mesh="{spool_name}" pos="{text(np.negative(centre))}"
                 rgba="{spec['colour']}" mass="0.01" contype="0" conaffinity="0"/>
         </body>"""
     return assets, sites + bodies, tendons
 
 
-def build_model(source, stl_dir, mesh_dir):
+def build_model(source, stl_dir, mesh_dir, side):
     mesh_dir.mkdir(parents=True, exist_ok=True)
     spools = spool_assemblies(source)
-    parts = [finger_xml(source, mesh_dir, finger) for finger in FINGERS]
+    parts = [finger_xml(source, mesh_dir, finger, side) for finger in FINGERS]
     for finger in FINGERS:
         save(spools[f"{finger} spool"], mesh_dir / f"{finger}_spool.stl")
-    skeleton = trimesh.load(stl_dir / "skeleton-6-servo.stl")
+    # The skeleton is the part to be printed, so it is not mirrored here.
+    skeleton = trimesh.load(
+        stl_dir / side.name / f"skeleton-6-servo-{side.name}.stl"
+    )
     skeleton.export(mesh_dir / "skeleton.stl")
     assets, bodies, tendons = ("".join(group) for group in zip(*parts))
     xml = f"""
@@ -291,12 +304,14 @@ def run(hand, on_frame=None):
     return results, contacts
 
 
-def record(video):
+def record(video, side):
     """Return a frame callback that pipes two camera views to ffmpeg."""
     cameras = []
     for azimuth, elevation in ((60, -8), (205, -12)):
+        if side.sign < 0:
+            azimuth = 180 - azimuth
         camera = mujoco.MjvCamera()
-        camera.lookat[:] = (-0.005, 0.005, -0.115)
+        camera.lookat[:] = (-0.005 * side.sign, 0.005, -0.115)
         camera.distance, camera.azimuth, camera.elevation = 0.44, azimuth, elevation
         cameras.append(camera)
     state = {}
@@ -323,10 +338,11 @@ def record(video):
     return on_frame, close
 
 
-def main(source, stl_dir, video=None):
-    source, stl_dir = Path(source), Path(stl_dir)
-    hand = Hand(build_model(source, stl_dir.resolve(), source.resolve() / "simulation"))
-    on_frame, close = record(video) if video else (None, None)
+def main(source, stl_dir, side_name, video=None):
+    source, stl_dir, side = Path(source), Path(stl_dir), Side(side_name)
+    mesh_dir = source.resolve() / f"simulation-{side.name}"
+    hand = Hand(build_model(source, stl_dir, mesh_dir, side))
+    on_frame, close = record(video, side) if video else (None, None)
     results, contacts = run(hand, on_frame)
     if close:
         close()
@@ -357,6 +373,6 @@ def main(source, stl_dir, video=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) not in (4, 5) or sys.argv[3] not in ("left", "right"):
         sys.exit(__doc__)
     main(*sys.argv[1:])

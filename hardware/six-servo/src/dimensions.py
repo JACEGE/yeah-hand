@@ -1,5 +1,7 @@
 """Dimensions of the change, in millimetres and in model coordinates.
 
+They describe the left hand, like the original model.
+
 z points to the fingers and -y to the back of the hand. All values were
 measured on the skeleton of the original model.
 """
@@ -79,8 +81,12 @@ SPOOL_X = -13.61
 FLEXION_GROOVE_RADIUS = 9.35
 TENDON_DIAMETER = 1.0
 
-# Servo screws in the back plate that the tendons pass.
-SCREW_X = -5.08
+# Servo screws in the back plate of the shared bay. The tendons pass the first
+# column. A bay with a turned servo has its columns at the shift minus x.
+SCREW_COLUMNS_X = (-5.08, 15.57)
+TURNED_SCREW_SHIFT_X = 0.39
+SCREW_HOLE_RADIUS = 1.5
+BACK_PLATE_Y = -14.0
 SCREW_ROW_OFFSET = 10.25
 SCREW_HEAD_DIAMETER = 5.0
 SCREW_HEAD_Y = (-18.1, -15.6)
