@@ -1,4 +1,4 @@
-"""Export the parts needed by build.py from the original Blender file.
+"""Export the parts needed by the other scripts from the original Blender file.
 
 Usage: python export_source.py "Rebelia - Hierarchic.blend" OUT_DIR
 
@@ -38,6 +38,8 @@ PARTS = {
     "spool_upper": ("Spool Works -nn.001", ()),
     "spool_lower": ("Spool Works -nn.002", ()),
     "flexion_spools": ("Tendons", ()),
+    "little_bones": ("Little Rigid V6.001", ()),
+    "ring_bones": ("Ring Rigid V6.001", ()),
 }
 
 
