@@ -9,7 +9,8 @@ its two servos for flexion and rotation.
 
 ![Back of the skeleton with four servos at the wrist](assembly.png)
 
-*Red: ring finger. Yellow: little finger (new). Blue: index and middle finger.*
+*Red: little finger. Yellow: ring finger with the new servo. Blue: index and middle
+finger. The tubes shown are the flexion tubes of the little and ring finger.*
 
 ## Parts
 
@@ -21,14 +22,20 @@ its two servos for flexion and rotation.
 | `lower-cover-front-6-servo.stl` | lower front cover | 90 x 44 x 140 |
 
 You also need a sixth servo, a second set of the two-part spool, and longer
-Bowden tubes for the index and middle finger. All other parts stay the same.
+Bowden tubes for the ring, index and middle finger. The holders fit tubes with an
+outer diameter of 4 mm, not the 3 mm tubes in the current parts list. All other
+parts stay the same.
 
 ## Changes to the original
 
 Changed on 2026-12-27:
 
 - The skeleton is 27 mm longer at the wrist. The width is unchanged.
-- The new servo bay is a copy of the ring finger bay and sits directly below it.
+- The ring and little finger were joined only at their shared spool. The little
+  finger keeps that spool, and the ring finger gets the new one below it.
+- The flexion tube of the ring finger runs past the little finger spool to its
+  own holder. In the original it ended next to the tube of the little finger.
+- The new servo bay is a copy of the shared bay and sits directly below it.
   The index and middle bays and the base plate move down unchanged.
 - The holders for the Bowden tubes are joined to the skeleton. In the source
   file they are separate objects. The lowest holder also moves 2 mm inwards,
@@ -42,12 +49,23 @@ Changed on 2026-12-27:
   0.9 mm apart.
 - The base is Rebelia V2, which is Yeah Hand v1.0. The fit with parts from later
   releases has not been checked.
-- The tubes of the ring and little finger end side by side above the ring spool.
-  Put the little finger tube into the holder hole further from that spool, so
-  that the two tendons do not cross.
-- The source file does not contain the tubes for the extension tendons. Their
-  routing to the new spool still has to be worked out.
+- The source file does not contain the tubes for the extension tendons, for any
+  finger, so the skeleton has no holders for them. For the ring and little finger
+  there is room to lead each tube down on the side of the index finger and to
+  bring the tendon over the top of the narrow part of its spool. It then winds
+  against the flexion tendon.
 - The firmware does not support the sixth servo yet.
+
+## Simulation
+
+`src/simulate.py` moves the little and ring finger in
+[MuJoCo](https://mujoco.org), each through its own spool. In the simulation both
+fingers close and open independently and do not touch. The spools turn by about
+110 to 120 degrees.
+
+It does not show friction in the tubes, stretch of the tendons, stiffness of the
+printed joints, print tolerances or the strength of the servos. The path of the
+extension tendons along the fingers is assumed.
 
 ## Build the files yourself
 
@@ -60,9 +78,10 @@ pip install -r src/requirements.txt
 python src/export_source.py "Rebelia - Hierarchic.blend" source
 python src/build.py source stl
 python src/check.py source stl
+python src/simulate.py source stl video.mp4
 ```
 
-All dimensions of the change are in `src/dimensions.py`.
+The video is optional and needs `ffmpeg`. All dimensions of the change are in `src/dimensions.py`.
 
 ## Licence
 
