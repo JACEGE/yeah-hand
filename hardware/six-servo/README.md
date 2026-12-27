@@ -1,7 +1,7 @@
 # Six-servo version
 
 **Unofficial modification, based on the Yeah Hand by Vittorio Lumare. Not yet
-printed or tested.**
+printed. The fit was checked in the model only.**
 
 The original hand moves the ring and little finger with one shared servo. This
 version adds a sixth servo, so that every finger has its own. The thumb keeps
@@ -19,7 +19,7 @@ There is a set for each hand, in `stl/right` and `stl/left`. The file names end 
 
 | File | Replaces | Size (mm) |
 |---|---|---|
-| `test-piece-servo-bays` | nothing, print this first | 60 x 38 x 54 |
+| `test-piece-servo-bays` | nothing, optional fit test | 60 x 38 x 54 |
 | `skeleton-6-servo` | skeleton | 83 x 72 x 218 |
 | `lower-cover-back-6-servo` | lower back cover | 90 x 44 x 140 |
 | `lower-cover-front-6-servo` | lower front cover | 90 x 44 x 140 |
@@ -42,8 +42,10 @@ Changed on 2026-12-27:
   finger keeps that spool, and the ring finger gets the new one below it.
 - The flexion tube of the ring finger runs past the little finger spool to its
   own holder. In the original it ended next to the tube of the little finger.
-- The new servo bay is a copy of the shared bay and sits directly below it.
+- The new servo bay is a copy of the shared bay and sits 26.6 mm below it.
   The index and middle bays and the base plate move down unchanged.
+- The back plate has a shallow round pocket around each of the four flange
+  openings. Without it, the rim of the spool would rub on the plate.
 - The holders for the Bowden tubes are joined to the skeleton. In the source
   file they are separate objects. The lowest holder also moves 2 mm inwards,
   because it cut into the back cover.
@@ -52,11 +54,43 @@ Changed on 2026-12-27:
   are not mirrored but turned around, as in the index and middle bays of the
   original.
 
+## Servo fit
+
+`src/check_servo.py` places the official
+[3D model from Waveshare](https://files.waveshare.com/upload/5/59/ST3215-3D.zip)
+in all four wrist bays of both hands. Waveshare gives the same outer dimensions for the
+[ST3215](https://www.waveshare.com/wiki/ST3215_Servo) and the
+[ST3215-HS](https://www.waveshare.com/wiki/ST3215-HS_Servo_Motor), so the result
+holds for both.
+
+| Check | Result |
+|---|---|
+| Servo body in its bay | no overlap |
+| Screw holes (M2) | all 16 line up and can be reached with a 4 mm screwdriver |
+| Flange in its opening | at least 0.4 mm of clearance all around |
+| Spool rim to back plate | 0.5 mm |
+| Servo to servo | at least 0.5 mm |
+| Spools to back cover | at least 0.6 mm |
+| Servos to front cover | at least 1.4 mm |
+
+The way in was checked as well:
+
+1. Start with the lowest servo, while the bay above it is empty. Take its flange
+   off and plug in both cables first. The rim of the base is in the way, so tilt
+   the servo by about 17 degrees. Then screw the flange back on through the
+   opening in the back plate.
+2. The other three servos go straight in from the front, with the flange mounted.
+3. Only the flange on the output side is needed.
+
+The driver board comes closest to the ring finger servo, with only 0.2 mm in the
+assembly model. If they touch, put thin washers under the board.
+
+The model does not show print tolerances or how stiff the cables are.
+
 ## Before you print
 
-- Print the test piece first. Check that two servos fit, that the screw holes
-  line up, and that the two spools turn freely. In the model the spools are
-  0.9 mm apart.
+- The test piece holds the two bays of the ring and little finger. It shows
+  within a small print whether your printer keeps the clearances above.
 - The base is Rebelia V2, which is Yeah Hand v1.0. The fit with parts from later
   releases has not been checked.
 - The source file does not contain the tubes for the extension tendons, for any
@@ -89,10 +123,12 @@ pip install -r src/requirements.txt
 python src/export_source.py "Rebelia - Hierarchic.blend" source
 python src/build.py source stl
 python src/check.py source stl
+python src/check_servo.py ST3215.step source stl
 python src/simulate.py source stl right video.mp4
 ```
 
-The video is optional and needs `ffmpeg`. All dimensions of the change are in `src/dimensions.py`.
+`ST3215.step` is in the Waveshare download linked above. The video is optional and
+needs `ffmpeg`. All dimensions of the change are in `src/dimensions.py`.
 
 ## Licence
 
