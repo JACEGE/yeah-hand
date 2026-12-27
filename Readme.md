@@ -1,5 +1,7 @@
 Yeah Hand - An Open Source Robotic Hand for Humans and Robots
 =============================================================
+> **Unofficial fork.** It adds a [version with six servos](hardware/six-servo/README.md), one for each finger plus thumb rotation.
+
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.23397456.svg)](https://doi.org/10.5281/zenodo.23397456)
 *First released as Rebelia V2 (Yeah Hand v1.0); current version v1.3.*
 **Official development partner: Public Invention** [Public Invention Project Page](https://www.pubinv.org/project/yeah-robotic-hand/)
