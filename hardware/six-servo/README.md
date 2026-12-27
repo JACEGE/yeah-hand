@@ -7,24 +7,31 @@ The original hand moves the ring and little finger with one shared servo. This
 version adds a sixth servo, so that every finger has its own. The thumb keeps
 its two servos for flexion and rotation.
 
-![Back of the skeleton with four servos at the wrist](assembly.png)
+![Back of the right-hand skeleton with four servos at the wrist](assembly.png)
 
-*Red: little finger. Yellow: ring finger with the new servo. Blue: index and middle
+*Right hand, seen from the back. Red: little finger. Yellow: ring finger with the new servo. Blue: index and middle
 finger. The tubes shown are the flexion tubes of the little and ring finger.*
 
 ## Parts
 
-| File in `stl/` | Replaces | Size (mm) |
+There is a set for each hand, in `stl/right` and `stl/left`. The file names end in
+`-right` or `-left`.
+
+| File | Replaces | Size (mm) |
 |---|---|---|
-| `test-piece-servo-bays.stl` | nothing, print this first | 60 x 38 x 54 |
-| `skeleton-6-servo.stl` | skeleton | 83 x 72 x 218 |
-| `lower-cover-back-6-servo.stl` | lower back cover | 90 x 44 x 140 |
-| `lower-cover-front-6-servo.stl` | lower front cover | 90 x 44 x 140 |
+| `test-piece-servo-bays` | nothing, print this first | 60 x 38 x 54 |
+| `skeleton-6-servo` | skeleton | 83 x 72 x 218 |
+| `lower-cover-back-6-servo` | lower back cover | 90 x 44 x 140 |
+| `lower-cover-front-6-servo` | lower front cover | 90 x 44 x 140 |
 
 You also need a sixth servo, a second set of the two-part spool, and longer
 Bowden tubes for the ring, index and middle finger. The holders fit tubes with an
 outer diameter of 4 mm, not the 3 mm tubes in the current parts list. All other
 parts stay the same.
+
+The palm, the thumb base and the upper cover also differ between the hands. Use the
+original parts for the hand you build. The fingers, the spools and the flange are
+the same for both.
 
 ## Changes to the original
 
@@ -41,6 +48,9 @@ Changed on 2026-12-27:
   file they are separate objects. The lowest holder also moves 2 mm inwards,
   because it cut into the back cover.
 - Both lower covers are 27 mm longer. The board holder is unchanged.
+- The source file is a left hand. The right hand is its mirror image. The servos
+  are not mirrored but turned around, as in the index and middle bays of the
+  original.
 
 ## Before you print
 
@@ -54,7 +64,8 @@ Changed on 2026-12-27:
   there is room to lead each tube down on the side of the index finger and to
   bring the tendon over the top of the narrow part of its spool. It then winds
   against the flexion tendon.
-- The firmware does not support the sixth servo yet.
+- The firmware does not support the sixth servo yet. It has a setting for the left
+  or right hand.
 
 ## Simulation
 
@@ -78,7 +89,7 @@ pip install -r src/requirements.txt
 python src/export_source.py "Rebelia - Hierarchic.blend" source
 python src/build.py source stl
 python src/check.py source stl
-python src/simulate.py source stl video.mp4
+python src/simulate.py source stl right video.mp4
 ```
 
 The video is optional and needs `ffmpeg`. All dimensions of the change are in `src/dimensions.py`.
