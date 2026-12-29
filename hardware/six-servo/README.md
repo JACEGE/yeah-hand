@@ -167,7 +167,8 @@ and need no multi-material printer.
 
 - Each finger has four parts, numbered from the seat to the tip. The thumb has three.
 - The joints turn on 14 screws M2x12. Tighten them only until the joint still moves freely.
-- The parts lie on the bed as they are printed, without supports. Only the palm needs them.
+- The parts lie on the bed as they are printed. The fingers need only small supports from the bed,
+  under the seat and the thumb; the palm needs tree supports.
 - The seat in the skeleton is the same as for the TPU fingers, so they can be exchanged later.
 - The rigid joints have no spring. The extension tendon alone opens the finger.
 - One tendon runs up the middle canal, through the hole in the tip to the back, and
