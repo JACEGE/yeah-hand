@@ -41,6 +41,10 @@ PARTS = {
     "flexion_spools": ("Tendons", ()),
     "little_bones": ("Little Rigid V6.001", ()),
     "ring_bones": ("Ring Rigid V6.001", ()),
+    "middle_bones": ("Middle Rigid V6.002", ()),
+    "index_bones": ("02 Rigid V6", ()),
+    "thumb_bones": ("ThumbUpper - RigidMods V3 - (3DP)", ()),
+    "thumb_base": ("Separate - Base", ()),
 }
 
 

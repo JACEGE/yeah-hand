@@ -133,14 +133,31 @@ The model does not show print tolerances or how stiff the cables are.
 
 ## Simulation
 
-`src/simulate.py` moves the little and ring finger in
-[MuJoCo](https://mujoco.org), each through its own spool. In the simulation both
-fingers close and open independently and do not touch. The spools turn by about
-110 to 120 degrees.
+`src/simulate.py` moves the whole hand in [MuJoCo](https://mujoco.org) with all six
+servos: each finger alone, the thumb, its rotation, and a grasp with everything at once.
+It includes the friction in every bend of the tendon paths, the springy TPU joints and
+the torque limits of the firmware (33 % for the fingers, 30 % for the thumb).
 
-It does not show friction in the tubes, stretch of the tendons, stiffness of the
-printed joints, print tolerances or the strength of the servos. The path of the
-extension tendons along the fingers is assumed.
+With the expected values (friction 0.10 in the tubes, 26 MPa for the TPU):
+
+| Digit | Force left after the path, flexion / extension | Joints when closed |
+|---|---|---|
+| Little | 66 % / 87 % | 75, 39, 30 degrees |
+| Ring | 71 % / 83 % | 80, 42, 33 degrees |
+| Middle | 71 % / 82 % | 85, 43, 34 degrees |
+| Index | 77 % / 82 % | 82, 44, 33 degrees |
+| Thumb | 85 % / 90 % | 37, 59 degrees |
+
+- Every finger follows only its own servo and opens fully again.
+- The spools turn by up to about 205 degrees. That fits into one turn of the servo.
+- With twice the friction the fingers still close. If the TPU is also twice as stiff,
+  the fingers and the thumb stop earlier. Use TPU 95A or softer.
+- Turning the thumb also bends it by about 10 degrees, because its tendons pass beside
+  the rotation axis, as in the original.
+
+Friction and joint stiffness are assumed. The simulation does not show print
+tolerances, the strength of the holders and tube ends, how the real tubes lie, wear, or
+the grip on an object.
 
 ## Build the files yourself
 
