@@ -53,6 +53,9 @@ THUMB_JOINTS = (3.6, 40.2)
 THUMB_LIMITS = (60, 65)
 THUMB_HALF_WIDTH = 9.0
 THUMB_TIP_HOLE = 47.0
+THUMB_AXIS = np.array((18.2, 2.2, 0))  # rotation of the thumb base, parallel to z
+THUMB_ROTATION = 80
+PALM_GAP = 0.3
 
 
 def box(low, high):
@@ -186,7 +189,9 @@ def build_thumb(source, v1_dir):
     base, tongue = (
         load(source / f"{name}.stl").transform(frame[:3]) for name in ("thumb_base", "thumb_flex")
     )
-    tongue += load(source / "thumb_bones.stl").transform(frame[:3])
+    bones = load(source / "thumb_bones.stl").transform(frame[:3])
+    for shift in itertools.product((-0.02, 0.02), repeat=3):  # overlap, not only touch
+        tongue += bones.translate(shift)
     half, (lower, upper) = THUMB_HALF_WIDTH, THUMB_JOINTS
     solid = close_back(solid, upper, -1.2, 4.5) ^ box((-half, -40, -40), (half, 40, 90))
     tongue ^= box((-half, -5, -30), (half, 5, -1))
@@ -203,6 +208,26 @@ def build_thumb(source, v1_dir):
     parts[1] = make_room(parts[1], parts[2], 0, upper, THUMB_LIMITS[1])
     parts[2] -= hole_y(0, THUMB_TIP_HOLE)
     return [largest(part) for part in parts], base
+
+
+def build_palm(source, skeleton):
+    """Palm with a gap to the skeleton and with room for the thumb base to turn.
+
+    The soft original gives way where the thumb base meets it.
+    """
+    palm = with_gap(load(source / "palm.stl"), skeleton)
+    low, high = np.reshape(palm.bounding_box(), (2, 3))
+    base = load(source / "thumb_base.stl").translate(-THUMB_AXIS)
+    swept = Manifold()
+    for angle in range(0, THUMB_ROTATION + SWEEP_STEP + 1, SWEEP_STEP):
+        swept += base.rotate((0, 0, angle)).translate(THUMB_AXIS) ^ box(low - 1, high + 1)
+    palm = largest(with_gap(palm, swept, PALM_GAP))
+    for angle in range(0, THUMB_ROTATION + 1, 10):
+        overlap = (base.rotate((0, 0, angle)).translate(THUMB_AXIS) ^ palm).volume()
+        if overlap > 0.1:
+            sys.exit(f"palm: blocks the thumb at {angle} deg by {overlap:.2f} mm3")
+    print(f"ok   palm: the thumb base turns freely up to {THUMB_ROTATION} deg")
+    return palm
 
 
 def make_room_moving(moving, fixed, z):
@@ -246,8 +271,7 @@ def main(source, v1_dir, skeleton, out_dir, side):
         for i, part in enumerate(parts):
             path = out_dir / f"rigid-{name}-{i + 1}-{side}.stl"
             write(part, path, side, 90 if i % 2 else -90)
-    palm = largest(with_gap(load(source / "palm.stl"), skeleton))
-    write(palm, out_dir / f"rigid-palm-{side}.stl", side, 0)
+    write(build_palm(source, skeleton), out_dir / f"rigid-palm-{side}.stl", side, 0)
 
 
 if __name__ == "__main__":
