@@ -159,6 +159,23 @@ Friction and joint stiffness are assumed. The simulation does not show print
 tolerances, the strength of the holders and tube ends, how the real tubes lie, wear, or
 the grip on an object.
 
+## Rigid fingers without TPU
+
+`stl/right/rigid` and `stl/left/rigid` hold fingers, a thumb and a palm that are printed
+from one rigid material such as PETG. They are an alternative to the original TPU parts
+and need no multi-material printer.
+
+- Each finger has four parts, numbered from the seat to the tip. The thumb has three.
+- The joints turn on 14 screws M2x12. Tighten them only until the joint still moves freely.
+- The parts lie on the bed as they are printed, without supports. Only the palm needs them.
+- The seat in the skeleton is the same as for the TPU fingers, so they can be exchanged later.
+- The rigid joints have no spring. The extension tendon alone opens the finger.
+- One tendon runs up the middle canal, through the hole in the tip to the back, and
+  down again. Fix it at the tip so that it cannot slip.
+
+In the model the joints bend freely by 80, 80 and 60 degrees, and the thumb by 60 and
+65 degrees. The shapes come from the V1 files of Rebelia. Nothing has been printed yet.
+
 ## Build the files yourself
 
 Download `hardware/CAD/Rebelia - Hierarchic.blend` from the
@@ -172,7 +189,10 @@ python src/build.py source stl
 python src/check.py source stl
 python src/check_servo.py ST3215.step source stl
 python src/simulate.py source stl right video.mp4
+python src/rigid_digits.py source V1_STL_DIR stl/left/skeleton-6-servo-left.stl stl/right/rigid right
 ```
+
+`V1_STL_DIR` is `hardware/CAD/STL` in the V1 branch of opsobot/rebelia.
 
 `ST3215.step` is in the Waveshare download linked above. The video is optional and
 needs `ffmpeg`. All dimensions of the change are in `src/dimensions.py`.
