@@ -45,6 +45,7 @@ PARTS = {
     "index_bones": ("02 Rigid V6", ()),
     "thumb_bones": ("ThumbUpper - RigidMods V3 - (3DP)", ()),
     "thumb_base": ("Separate - Base", ()),
+    "thumb_connector": ("Separate - Connector", ()),
     "thumb_flex": ("ThumbUpper - FlexMods (3DP)", ()),
     "palm": ("Palm V2 - S1 - Safety", ()),
 }

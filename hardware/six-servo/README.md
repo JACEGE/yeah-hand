@@ -25,9 +25,16 @@ There is a set for each hand, in `stl/right` and `stl/left`. The file names end 
 | `lower-cover-back-6-servo` | lower back cover | 90 x 44 x 140 |
 | `lower-cover-front-6-servo` | lower front cover | 90 x 44 x 140 |
 | `upper-cover-back-6-servo` | upper back cover | 89 x 49 x 102 |
+| `thumb-connector-cylinder-head` | thumb connector, optional | 20 x 21 x 12 |
+| `thumb-base-cylinder-head` | thumb base, optional | 66 x 33 x 49 |
 
 You also need a sixth servo and a second set of the two-part spool. All other parts
 stay the same.
+
+The two optional thumb parts have pockets for M3 screws with a cylinder head: four M3x6
+for the connector and one M3x8 through the base. The original needs countersunk screws.
+Use both parts together. At the fingers (M3x12) and the thumb (two M3x16) cylinder heads
+fit without a change.
 
 The palm and the thumb base also differ between the hands. Use the
 original parts for the hand you build. The fingers, the spools and the flange are
