@@ -6,6 +6,7 @@ Prints the clearances and exits with an error if a part collides, is not one
 closed solid, has less clearance than MIN_GAP, or if the right hand is
 not the mirror image of the left hand. The clearances are measured on the left.
 """
+
 import math
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ from manifold3d import Manifold
 
 import dimensions as dim
 import extension
+from build import build_screw_pockets
 from geometry import above, between, down, load, mirror_side, rod, union
 
 MIN_GAP = 0.5  # mm
@@ -168,9 +170,7 @@ def flexion_tubes(source):
     tubes = load(source / "tubes.stl")
     # The original ring and middle tubes end elsewhere from these heights on.
     ring_end = rod(dim.RING_GUIDE_TOP, dim.RING_HOLDER_STOP, dim.TUBE_DIAMETER)
-    middle_end = rod(
-        dim.MIDDLE_GUIDE_BOTTOM, dim.MIDDLE_HOLDER_STOP, dim.TUBE_DIAMETER
-    )
+    middle_end = rod(dim.MIDDLE_GUIDE_BOTTOM, dim.MIDDLE_HOLDER_STOP, dim.TUBE_DIAMETER)
     return above(tubes, dim.MIDDLE_GUIDE_BOTTOM[2]) + ring_end + middle_end
 
 
@@ -187,7 +187,9 @@ def check_index_and_middle(skeleton, spools):
     check_gap("index tendon to skeleton", index, skeleton)
     check_gap("middle tendon to skeleton", middle, skeleton)
     check_gap("middle tendon to index tendon", middle, index)
-    check_gap("middle tendon to index spool", middle, above(spool, INDEX_SPOOL_BOTTOM_Z))
+    check_gap(
+        "middle tendon to index spool", middle, above(spool, INDEX_SPOOL_BOTTOM_Z)
+    )
 
 
 def check_extension(source, skeleton, covers, spools):
@@ -207,7 +209,9 @@ def check_extension(source, skeleton, covers, spools):
         for other, solid in (("skeleton", skeleton), ("flexion tubes", tubes)):
             overlap = (tube ^ solid).volume()
             limit = MAX_TUBE_PRESS_FIT if other == "skeleton" else MAX_TUBE_CONTACT
-            report(f"{name} extension tube in {other}", overlap, "mm3", overlap <= limit)
+            report(
+                f"{name} extension tube in {other}", overlap, "mm3", overlap <= limit
+            )
         for side, cover in covers.items():
             check_gap(f"{name} extension tube to {side} cover", tube, cover, 0.1)
         x, z = path.spool
@@ -287,7 +291,8 @@ def main(source, stl_dir):
     inside = ((0, 1, 0), dim.SPOOL_RECESS_Y[1])
     copy = between(skeleton, bottom, top).trim_by_plane(*inside)
     bay = down(bay, dim.NEW_BAY_DISTANCE).trim_by_plane(*inside)
-    difference = volume_difference(copy, bay)
+    # The screw pockets are cut after the bay is copied.
+    difference = volume_difference(copy, bay - build_screw_pockets())
     report(
         "new bay against shared bay, difference",
         difference,

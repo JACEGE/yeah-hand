@@ -102,6 +102,7 @@ holds for both.
 |---|---|
 | Servo body in its bay | no overlap |
 | Screw holes (M2) | all 16 line up and can be reached with a 4 mm screwdriver |
+| Screw heads | sunk by 1.2 mm at five servos, so that M2x5 reaches 2.5 mm into the servo |
 | Flange in its opening | at least 0.4 mm of clearance all around |
 | Spool rim to back plate | 0.5 mm |
 | Servo to servo | at least 0.5 mm |
@@ -116,6 +117,9 @@ The way in was checked as well:
    opening in the back plate.
 2. The other three servos go straight in from the front, with the flange mounted.
 3. Only the flange on the output side is needed.
+4. Measure the depth of the screw holes in the servo first. They are 1.6 mm deep in the
+   Waveshare model. If M2x5 is too long, put thin washers under the heads. The wall at the
+   thumb rotation servo is only 1.4 mm thick and needs M2x3.
 
 The driver board comes closest to the ring finger servo, with only 0.2 mm in the
 assembly model. If they touch, put thin washers under the board.

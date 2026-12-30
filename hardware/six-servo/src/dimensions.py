@@ -118,3 +118,11 @@ BACK_PLATE_Y = -14.0
 SCREW_ROW_OFFSET = 10.25
 SCREW_HEAD_DIAMETER = 5.0
 SCREW_HEAD_Y = (-18.1, -15.6)
+# The heads of the servo screws are sunk, so that M2x5 screws reach 2.5 mm into the
+# servo. Wall: bearing surface of the original, and the side where the head is.
+SCREW_POCKET_RADIUS = 2.7
+SCREW_POCKET_DEPTH = 1.22
+BACK_WALL = (-15.58, -1)
+THUMB_WALL = (19.31, 1)
+THUMB_SCREW_COLUMNS_X = (-21.4, -0.9)
+THUMB_BAY_Z = -130.6

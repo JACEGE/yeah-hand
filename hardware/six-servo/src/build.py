@@ -5,6 +5,7 @@ Usage: python build.py SOURCE_DIR OUT_DIR
 SOURCE_DIR holds the STL files written by export_source.py. The original model is a
 left hand. The right hand is its mirror image.
 """
+
 import sys
 from pathlib import Path
 
@@ -100,9 +101,7 @@ def build_tube_holders(source):
 def build_spool_recesses():
     """Round pockets that keep the spools clear of the back plate."""
     y_min, y_max = dim.SPOOL_RECESS_Y
-    pocket = Manifold.cylinder(
-        y_max - y_min, dim.SPOOL_RECESS_RADIUS, quality=96
-    )
+    pocket = Manifold.cylinder(y_max - y_min, dim.SPOOL_RECESS_RADIUS, quality=96)
     pocket = pocket.rotate((90, 0, 0)).translate((0, y_max, 0))
     centres = (
         (dim.SHARED_FLANGE_X, dim.SHARED_BAY_Z),
@@ -111,6 +110,34 @@ def build_spool_recesses():
         (dim.TURNED_FLANGE_X, dim.LOWER_BAY_Z - dim.ADDED_LENGTH),
     )
     return union([pocket.translate((x, 0, z)) for x, z in centres])
+
+
+def build_screw_pockets():
+    """Sink the heads of the servo screws, except at the thumb rotation servo."""
+    lower = dim.ADDED_LENGTH
+    turned = tuple(dim.TURNED_SCREW_SHIFT_X - x for x in dim.SCREW_COLUMNS_X)
+    bays = (
+        (dim.SHARED_BAY_Z, dim.SCREW_COLUMNS_X, dim.BACK_WALL),
+        (dim.SHARED_BAY_Z - dim.NEW_BAY_DISTANCE, dim.SCREW_COLUMNS_X, dim.BACK_WALL),
+        (dim.UPPER_BAY_Z - lower, turned, dim.BACK_WALL),
+        (dim.LOWER_BAY_Z - lower, turned, dim.BACK_WALL),
+        (dim.THUMB_BAY_Z, dim.THUMB_SCREW_COLUMNS_X, dim.THUMB_WALL),
+    )
+    depth = 2 * dim.SCREW_POCKET_DEPTH
+    pocket = Manifold.cylinder(depth, dim.SCREW_POCKET_RADIUS, quality=48, center=True)
+    pocket = pocket.rotate((90, 0, 0))
+    # Half of the pocket is outside of the wall. It must not cut the parts next to it.
+    pocket = pocket.trim_by_plane((0, 1, 0), -0.1)
+    return union(
+        [
+            (pocket if side < 0 else pocket.rotate((180, 0, 0))).translate(
+                (x, wall, z + offset)
+            )
+            for z, columns, (wall, side) in bays
+            for x in columns
+            for offset in (-dim.SCREW_ROW_OFFSET, dim.SCREW_ROW_OFFSET)
+        ]
+    )
 
 
 def build_skeleton(source):
@@ -141,7 +168,7 @@ def build_skeleton(source):
             build_tube_holders(source),
         ]
     )
-    return solid - build_spool_recesses()
+    return solid - build_spool_recesses() - build_screw_pockets()
 
 
 def stretch_cover(shell):
@@ -183,9 +210,7 @@ def main(source, out_dir):
     skeleton = build_skeleton(source)
     parts = {
         "skeleton-6-servo": skeleton,
-        "test-piece-servo-bays": between(
-            skeleton, dim.TEST_BOTTOM_Z, dim.TEST_TOP_Z
-        ),
+        "test-piece-servo-bays": between(skeleton, dim.TEST_BOTTOM_Z, dim.TEST_TOP_Z),
         "lower-cover-back-6-servo": build_cover_back(source),
         "lower-cover-front-6-servo": build_cover_front(source),
         "upper-cover-back-6-servo": build_upper_cover_back(source),
@@ -193,7 +218,9 @@ def main(source, out_dir):
     for name, solid in parts.items():
         save(solid, out_dir / "left" / f"{name}-left.stl")
         save(mirror_side(solid), out_dir / "right" / f"{name}-right.stl")
-        size = [b - a for a, b in zip(solid.bounding_box()[:3], solid.bounding_box()[3:])]
+        size = [
+            b - a for a, b in zip(solid.bounding_box()[:3], solid.bounding_box()[3:])
+        ]
         print(f"{name}: {size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} mm")
 
 
