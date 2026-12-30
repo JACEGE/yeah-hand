@@ -56,6 +56,12 @@ THUMB_TIP_HOLE = 47.0
 THUMB_AXIS = np.array((18.2, 2.2, 0))  # rotation of the thumb base, parallel to z
 THUMB_ROTATION = 80
 PALM_GAP = 0.3
+PALM_SCREW_RADIUS = 1.15  # M2 turns freely
+# Marks for the palm screws in the skeleton, and the direction of the screw head.
+PALM_SCREWS = (
+    ((-37.0, 6.9, -69.9), "y"), ((-27.4, 18.3, -131.0), "y"),
+    ((28.6, 3.4, -132.4), "x"), ((41.0, 1.7, -56.6), "x"),
+)  # fmt: skip
 
 
 def box(low, high):
@@ -210,6 +216,16 @@ def build_thumb(source, v1_dir):
     return [largest(part) for part in parts], base
 
 
+def palm_screw_holes():
+    """The soft original is pierced by the screws, a rigid palm needs holes."""
+    turns = {"x": (0, 90, 0), "y": (-90, 0, 0)}
+    hole = Manifold.cylinder(15, PALM_SCREW_RADIUS, quality=32)
+    return sum(
+        (hole.rotate(turns[axis]).translate(start) for start, axis in PALM_SCREWS),
+        Manifold(),
+    )
+
+
 def build_palm(source, skeleton):
     """Palm with a gap to the skeleton and with room for the thumb base to turn.
 
@@ -221,7 +237,7 @@ def build_palm(source, skeleton):
     swept = Manifold()
     for angle in range(0, THUMB_ROTATION + SWEEP_STEP + 1, SWEEP_STEP):
         swept += base.rotate((0, 0, angle)).translate(THUMB_AXIS) ^ box(low - 1, high + 1)
-    palm = largest(with_gap(palm, swept, PALM_GAP))
+    palm = largest(with_gap(palm, swept, PALM_GAP)) - palm_screw_holes()
     for angle in range(0, THUMB_ROTATION + 1, 10):
         overlap = (base.rotate((0, 0, angle)).translate(THUMB_AXIS) ^ palm).volume()
         if overlap > 0.1:

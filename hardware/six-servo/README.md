@@ -170,6 +170,8 @@ and need no multi-material printer.
 - The parts lie on the bed as they are printed. The fingers need only small supports from the bed,
   under the seat and the thumb; the palm needs tree supports.
 - The seat in the skeleton is the same as for the TPU fingers, so they can be exchanged later.
+- The palm has four holes for self-tapping screws M2x10. Hold it in place and use the
+  holes as a guide to drill 1.5 mm into the skeleton, about 4 mm deep. It only has marks there.
 - The rigid joints have no spring. The extension tendon alone opens the finger.
 - One tendon runs up the middle canal, through the hole in the tip to the back, and
   down again. Fix it at the tip so that it cannot slip.
