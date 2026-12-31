@@ -139,8 +139,9 @@ The model does not show print tolerances or how stiff the cables are.
   within a small print whether your printer keeps the clearances above.
 - The base is Rebelia V2, which is Yeah Hand v1.0. The fit with parts from later
   releases has not been checked.
-- The firmware does not support the sixth servo yet. It has a setting for the left
-  or right hand.
+- The little finger servo needs ID 6 and a firmware build with `HAND_SERVO_COUNT 6`
+  ([pull request 2](https://github.com/JACEGE/yeah-hand/pull/2)). That firmware has
+  not run on a real hand yet. It has a setting for the left or right hand.
 
 ## Simulation
 
