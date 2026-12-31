@@ -11,17 +11,17 @@ in short steps, one at a time.
 2. **One servo per step** until all of them have passed.
 3. The person keeps one hand on the 12 V plug during every movement and keeps fingers away from the hand.
    Pulling the plug is the only emergency stop that always works.
-4. **USB and 12 V are never connected at the same time.** Flash over USB with 12 V unplugged. Test over Bluetooth
-   with USB unplugged. At every change, say what to unplug and what to plug in, and wait for the confirmation.
+4. **USB and 12 V are never connected at the same time.** Flash over USB with 12 V unplugged. Test over Wi-Fi or
+   Bluetooth with USB unplugged. At every change, say what to unplug and what to plug in, and wait for the confirmation.
 5. Send commands to a powered board only with `tools/hand_monitor.py`, never with a serial terminal or a script
-   of your own.
+   of your own. The person can also use the dashboard (`dashboard/README.md`).
 6. Exit code 2 means that something stopped the movement. Do not repeat the command. Show the last lines of the
    log, find the cause together, continue only after the person agrees.
 7. Do not raise `--max-ma`, `FORCE` or any limit in the firmware to get past a stop.
 8. The password of the hand never goes into Git, a commit, an issue or a message.
 
 What protects the hand: the firmware checks current and load itself and switches the torque off. ServoTest stops
-at 500 mA, when the servo is blocked and when the Bluetooth link is lost. YeahHandRobot switches off all servos after
+at 500 mA, when the servo is blocked and when the link is lost. YeahHandRobot switches off all servos after
 about 60 ms at 975 mA or load 600 and stays off until `RESET`. The script is the second line: it logs everything
 and sends `STOP` at its own limits, when values stop arriving, and on Ctrl+C. You are too slow to be a protection.
 YeahHandRobot does **not** stop when the link is lost: it holds its position.
@@ -55,9 +55,9 @@ Detect the operating system. Inside WSL, use the tools of Windows itself: WSL se
        arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
        arduino-cli core update-index
        arduino-cli core install esp32:esp32@3.3.12
-       arduino-cli lib install SCServo@1.0.2
+       arduino-cli lib install SCServo@1.0.2 WebSockets@2.7.2
 
-3. `python -m pip install pyserial` (use a virtual environment if pip refuses).
+3. `python -m pip install pyserial websocket-client` (use a virtual environment if pip refuses).
 4. Compile both sketches before anything is plugged in. Run this in the folder `firmware`:
 
        arduino-cli compile --fqbn <FQBN> src/ServoTest
@@ -69,16 +69,21 @@ Detect the operating system. Inside WSL, use the tools of Windows itself: WSL se
 2. Find the port with `python tools/hand_monitor.py --list`. If none appears, try another cable (many only charge),
    then the driver of the USB chip.
 3. `arduino-cli upload --fqbn <FQBN> -p <USB port> src/ServoTest`. On Linux the user must be in the group `dialout`.
-4. Confirm: USB unplugged.
+4. The person runs `python tools/wifi_setup.py --port <USB port>` in their own terminal and types the Wi-Fi password
+   there. Never ask for the password in the chat. The ESP32 only knows 2.4 GHz.
+5. Confirm: USB unplugged.
 
-## Step 4: Connect Bluetooth
+## Step 4: Connect
 
 1. With USB unplugged, the person connects one servo and then 12 V.
-2. Pair with `YeahHand-Test`. The port is:
-   - Windows: Bluetooth settings, "More Bluetooth options", tab "COM Ports", the **outgoing** port.
-   - macOS: `/dev/cu.YeahHand-Test`
-   - Linux: `bluetoothctl` to pair, then `sudo rfcomm bind 0 <MAC> 1`, port `/dev/rfcomm0`
-3. `python tools/hand_monitor.py --port <BT port> --mode test INFO` must show one servo at about 12 V.
+2. `python tools/hand_monitor.py --wifi --mode test INFO` must show one servo at about 12 V.
+
+Without Wi-Fi, compile ServoTest with `--build-property compiler.cpp.extra_flags=-DREMOTE_BLUETOOTH`, pair with
+`YeahHand-Test` and use `--port <BT port>` instead of `--wifi`. YeahHandRobot (step 6) always uses Bluetooth. The port is:
+
+- Windows: Bluetooth settings, "More Bluetooth options", tab "COM Ports", the **outgoing** port.
+- macOS: `/dev/cu.YeahHand-Test`
+- Linux: `bluetoothctl` to pair, then `sudo rfcomm bind 0 <MAC> 1`, port `/dev/rfcomm0`
 
 ## Step 5: Test each servo
 
@@ -93,7 +98,8 @@ Unplug 12 V before you change the servo. Every call is a movement of its own tha
 
 Keep a table: ID, highest current, temperature, result. Servos with a clearly higher current than the others rub
 somewhere. The force is 10 % by default; `FORCE 15` is acceptable if a servo does not start at all, with a yes.
-The thumb rotation has little room: only small steps, no `SWEEP`.
+Thumb rotation: `SWEEP` only while the thumb connector is not mounted, ask before each one. With the connector only
+small steps, otherwise it hits the frame.
 
 ## Step 6: Flash YeahHandRobot
 

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
 Moves one servo slowly and weakly, to check it after it was built into the hand.
-Works before the servo has its ID. Controlled over Bluetooth ("YeahHand-Test").
+Works before the servo has its ID. Controlled over Wi-Fi (see remote.h) with the dashboard or
+tools/hand_monitor.py.
 
 Nothing moves until a command arrives. While a servo moves, ANY input stops it. It also
 stops by itself when it is blocked, draws too much current, does not answer or when the
-Bluetooth link is lost. After every movement the torque is switched off.
+link to the computer is lost. After every movement the torque is switched off.
 
 Remove the spool and the tendon first: the program does not know the limits of a finger.
 */
 #include <SCServo.h>
-#include "BluetoothSerial.h"
+#include "remote.h"
 
 #define S_RXD 18
 #define S_TXD 19
@@ -33,10 +34,10 @@ const unsigned long STALL_MS = 400;   // blocked = less than STALL_STEPS in this
 const int STALL_STEPS = 10;
 
 SMS_STS st;
-BluetoothSerial SerialBT;
+Remote remote;
 int servoId = -1;
 int forcePercent = 10;
-bool logData = false;
+bool logData = Remote::LOG_AT_START;
 int peakCurrent = 0;  // of the last movement, x 6.5 mA
 
 int degToSteps(int deg) {
@@ -58,7 +59,7 @@ bool release() {
     st.EnableTorque(servoId, 0);
     if (st.readByte(servoId, SMS_STS_TORQUE_ENABLE) == 0) return true;
   }
-  SerialBT.println("!! Could not switch the torque off: PULL THE 12 V PLUG");
+  remote.println("!! Could not switch the torque off: PULL THE 12 V PLUG");
   return false;
 }
 
@@ -68,13 +69,13 @@ int scan() {
   int found = -1;
   for (int id = 0; id <= ID_MAX; id++) {
     if (st.Ping(id) != id) continue;
-    SerialBT.printf("Found servo with ID %d\n", id);
+    remote.printf("Found servo with ID %d\n", id);
     found = id;
     count++;
   }
   servoId = count == 1 ? found : -1;
-  if (count == 0) SerialBT.println("No servo found: check the cable and the 12 V supply");
-  if (count > 1) SerialBT.println("More than one servo: connect only one, or choose with SERVO <id>");
+  if (count == 0) remote.println("No servo found: check the cable and the 12 V supply");
+  if (count > 1) remote.println("More than one servo: connect only one, or choose with SERVO <id>");
   return count;
 }
 
@@ -87,43 +88,38 @@ int toMilliamps(int current) {
   return current * 13 / 2;
 }
 
-/// LOG ON: one line every 100 ms during a movement, for a program on the computer.
-void logMovement(int pos, int current) {
+/// LOG ON: one line every 100 ms during a movement, every 250 ms at rest.
+void logValues(int pos, int current, bool moving) {
   static unsigned long last = 0;
-  if (!logData || millis() - last < 100) return;
+  if (!logData || millis() - last < (moving ? 100 : 250)) return;
   last = millis();
-  SerialBT.printf("DATA id=%d pos=%d mA=%d load=%d C=%d V=%.1f\n", servoId, pos, toMilliamps(current),
-                  abs(st.ReadLoad(servoId)), st.ReadTemper(servoId), st.ReadVoltage(servoId) / 10.0);
+  remote.printf("DATA id=%d pos=%d mA=%d load=%d C=%d V=%.1f force=%d moving=%d\n", servoId, pos, toMilliamps(current),
+                  abs(st.ReadLoad(servoId)), st.ReadTemper(servoId), st.ReadVoltage(servoId) / 10.0, forcePercent, moving);
 }
 
 /// Why a running movement has to stop now, nullptr if everything is fine.
 const char *stopReason(int pos) {
-  if (SerialBT.available()) return "STOPPED by you";
-  if (!SerialBT.hasClient()) return "STOPPED: Bluetooth link lost";
+  if (remote.available()) return "STOPPED by you";
+  if (!remote.hasClient()) return "STOPPED: link lost";
   if (pos < 0) return "STOPPED: servo does not answer";
   int current = abs(st.ReadCurrent(servoId));
   peakCurrent = max(peakCurrent, current);
-  logMovement(pos, current);
+  logValues(pos, current, true);
   if (current >= CURRENT_LIMIT) return "STOPPED: too much current";
   return nullptr;
-}
-
-void dropInput() {
-  delay(50);  // rest of the line
-  while (SerialBT.available()) SerialBT.read();
 }
 
 /// Moves to a position and watches the servo. Returns true if it got there. Torque is off afterwards.
 bool moveTo(int target) {
   if (target < POS_MIN || target > POS_MAX) {
-    SerialBT.println("Too close to the end of the position range: go the other way, or send CENTER to put the middle here");
+    remote.println("Too close to the end of the position range: go the other way, or send CENTER to put the middle here");
     return false;
   }
   // The limit is lost when the servo loses power, so it is written and checked before every movement.
   const int limit = forcePercent * 10;
   st.writeWord(servoId, SMS_STS_TORQUE_LIMIT_L, limit);
   if (st.readWord(servoId, SMS_STS_TORQUE_LIMIT_L) != limit) {
-    SerialBT.println("Not moved: could not set the force limit");
+    remote.println("Not moved: could not set the force limit");
     return false;
   }
 
@@ -149,10 +145,10 @@ bool moveTo(int target) {
     }
   }
   release();
-  SerialBT.printf("Highest current %d mA\n", toMilliamps(peakCurrent));
+  remote.printf("Highest current %d mA\n", toMilliamps(peakCurrent));
   if (reason) {
-    SerialBT.println(reason);
-    dropInput();
+    remote.println(reason);
+    remote.dropInput();
   }
   return !reason;
 }
@@ -160,20 +156,20 @@ bool moveTo(int target) {
 void printState() {
   int pos = readPosition();
   if (pos < 0) {
-    SerialBT.println("Servo does not answer");
+    remote.println("Servo does not answer");
     return;
   }
-  SerialBT.printf("Servo %d: position %d (%d deg from the middle), %d C, %.1f V, force %d %%\n", servoId, pos,
+  remote.printf("Servo %d: position %d (%d deg from the middle), %d C, %.1f V, force %d %%\n", servoId, pos,
                   (pos - POS_CENTER) * 360 / 4096, st.ReadTemper(servoId), st.ReadVoltage(servoId) / 10.0, forcePercent);
 }
 
 void step(int deg) {
   int pos = readPosition();
   if (pos < 0) {
-    SerialBT.println("Servo does not answer");
+    remote.println("Servo does not answer");
     return;
   }
-  SerialBT.printf("Moving %+d deg, any input stops\n", deg);
+  remote.printf("Moving %+d deg, any input stops\n", deg);
   moveTo(pos + degToSteps(deg));
   printState();
 }
@@ -183,11 +179,11 @@ void sweep(int deg) {
   int start = readPosition();
   int width = degToSteps(deg);
   if (start < 0 || start - width < POS_MIN || start + width > POS_MAX) {
-    SerialBT.println("Not enough position range here: send CENTER first");
+    remote.println("Not enough position range here: send CENTER first");
     return;
   }
-  SerialBT.printf("Moving %d deg to both sides, any input stops\n", deg);
-  if (moveTo(start + width) && moveTo(start - width) && moveTo(start)) SerialBT.println("OK, moved freely");
+  remote.printf("Moving %d deg to both sides, any input stops\n", deg);
+  if (moveTo(start + width) && moveTo(start - width) && moveTo(start)) remote.println("OK, moved freely");
   printState();
 }
 
@@ -199,13 +195,13 @@ void setCenter() {
   release();  // the old goal must not be followed
   int pos = readPosition();
   bool ok = pos >= 0 && abs(pos - POS_CENTER) <= POS_TOLERANCE;
-  SerialBT.println(ok ? "OK, this position is now the middle" : "FAILED to set the middle");
+  remote.println(ok ? "OK, this position is now the middle" : "FAILED to set the middle");
 }
 
 void setId(int newId) {
   if (scan() != 1) return;
   if (newId == servoId) {
-    SerialBT.println("The servo already has this ID");
+    remote.println("The servo already has this ID");
     return;
   }
   st.unLockEprom(servoId);
@@ -214,23 +210,23 @@ void setId(int newId) {
   delay(100);
   if (st.Ping(newId) == newId) {
     servoId = newId;
-    SerialBT.printf("OK, the servo now has ID %d\n", newId);
+    remote.printf("OK, the servo now has ID %d\n", newId);
   } else {
-    SerialBT.println("FAILED to set the ID");
+    remote.println("FAILED to set the ID");
     servoId = -1;
   }
 }
 
 void printHelp() {
-  SerialBT.println("+ or -        move 10 deg (+20, -5: other angles up to 45)");
-  SerialBT.println("SWEEP 30      30 deg to both sides and back (up to 120)");
-  SerialBT.println("FORCE 10      force in percent, 5 to 30");
-  SerialBT.println("INFO          position, temperature, voltage");
-  SerialBT.println("CENTER        make this position the middle, does not move");
-  SerialBT.println("ID 6          give the servo a new ID, 1 to 6");
-  SerialBT.println("SCAN, SERVO 3 search, choose a servo");
-  SerialBT.println("LOG ON        measured values during a movement (LOG OFF)");
-  SerialBT.println("While it moves, ANY input stops it.");
+  remote.println("+ or -        move 10 deg (+20, -5: other angles up to 45)");
+  remote.println("SWEEP 30      30 deg to both sides and back (up to 120)");
+  remote.println("FORCE 10      force in percent, 5 to 30");
+  remote.println("INFO          position, temperature, voltage");
+  remote.println("CENTER        make this position the middle, does not move");
+  remote.println("ID 6          give the servo a new ID, 1 to 6");
+  remote.println("SCAN, SERVO 3 search, choose a servo");
+  remote.println("LOG ON        measured values, also at rest (LOG OFF)");
+  remote.println("While it moves, ANY input stops it.");
 }
 
 /// Reads the number after a command. False, with a message, if it is not in the range.
@@ -241,28 +237,28 @@ bool parseNumber(const String &text, int minValue, int maxValue, int &value) {
   for (unsigned int i = 0; i < digits.length(); i++) valid = valid && isDigit(digits[i]);
   value = digits.toInt();
   if (valid && value >= minValue && value <= maxValue) return true;
-  SerialBT.printf("Enter a number from %d to %d\n", minValue, maxValue);
+  remote.printf("Enter a number from %d to %d\n", minValue, maxValue);
   return false;
 }
 
 void processCommand(const String &cmd) {
   int value;
   if (cmd == "STOP") {
-    if (servoId >= 0 && release()) SerialBT.println("OK, torque off");
+    if (servoId >= 0 && release()) remote.println("OK, torque off");
   } else if (cmd == "LOG ON" || cmd == "LOG OFF") {
     logData = cmd == "LOG ON";
-    SerialBT.println(logData ? "OK, log on" : "OK, log off");
+    remote.println(logData ? "OK, log on" : "OK, log off");
   } else if (cmd == "SCAN") {
     scan();
   } else if (cmd.startsWith("SERVO ")) {
     if (!parseNumber(cmd.substring(6), 0, ID_MAX, value)) return;
     bool found = st.Ping(value) == value;
     if (found) servoId = value;
-    SerialBT.printf(found ? "OK, servo %d\n" : "No servo with ID %d\n", value);
+    remote.printf(found ? "OK, servo %d\n" : "No servo with ID %d\n", value);
   } else if (cmd.startsWith("FORCE ")) {
     if (!parseNumber(cmd.substring(6), MIN_FORCE, MAX_FORCE, value)) return;
     forcePercent = value;
-    SerialBT.printf("OK, force %d %%\n", forcePercent);
+    remote.printf("OK, force %d %%\n", forcePercent);
   } else if (cmd.startsWith("ID ")) {
     if (parseNumber(cmd.substring(3), 1, HAND_ID_MAX, value)) setId(value);
   } else if (cmd == "CENTER") {
@@ -284,18 +280,30 @@ void setup() {
   Serial1.begin(1000000, SERIAL_8N1, S_RXD, S_TXD);
   st.pSerial = &Serial1;
   st.IOTimeOut = 10;
-  SerialBT.begin("YeahHand-Test");
-  SerialBT.setTimeout(50);
+  remote.begin();
+}
+
+/// Values of the servo at rest. Only reads.
+void logAtRest() {
+  if (!logData || servoId < 0 || !remote.connected()) return;
+  int pos = readPosition();
+  if (pos < 0) {
+    remote.printf("Servo %d does not answer any more\n", servoId);
+    servoId = -1;
+    return;
+  }
+  logValues(pos, abs(st.ReadCurrent(servoId)), false);
 }
 
 void loop() {
-  if (!SerialBT.available()) {
-    delay(10);
+  if (!remote.available()) {
+    logAtRest();
+    delay(20);
     return;
   }
-  String cmd = SerialBT.readStringUntil('\n');
+  String cmd = remote.readLine();
   cmd.trim();
   cmd.toUpperCase();
   processCommand(cmd);
-  SerialBT.println("READY");
+  remote.println("READY");
 }

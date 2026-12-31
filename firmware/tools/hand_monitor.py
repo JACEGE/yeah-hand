@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-Yeah Hand - sends commands over the Bluetooth serial port and watches the servos meanwhile.
+Yeah Hand - sends commands over Wi-Fi or the Bluetooth serial port and watches the servos meanwhile.
 
 Prints and logs position, current, load, temperature and voltage. Sends STOP and ends with
 exit code 2 when a limit is exceeded, the values stop arriving, or on Ctrl+C.
 The fast shut-off is in the firmware (within about 0.1 s); this script is the second line of defence.
 
 Usage:
-  pip install pyserial
+  pip install pyserial websocket-client
   python hand_monitor.py --list
-  python hand_monitor.py --port COM7 --mode test INFO "+5"           (sketch ServoTest)
+  python hand_monitor.py --wifi --mode test INFO "+5"                (sketch ServoTest, after wifi_setup.py)
+  python hand_monitor.py --port COM7 --mode test INFO "+5"           (ServoTest built for Bluetooth)
   python hand_monitor.py --port COM7 --mode hand --max-ma 500 CALIBRATE  (sketch YeahHandRobot)
   (Windows: the "outgoing" Bluetooth COM port, macOS: /dev/cu.YeahHand..., Linux: /dev/rfcomm0)
 Hand mode takes the password from the variable YH_PASSWORD, otherwise from the last line of --register.
@@ -23,6 +24,7 @@ import os
 import signal
 import sys
 import time
+from pathlib import Path
 
 import serial  # pyserial
 from serial.tools import list_ports
@@ -35,6 +37,73 @@ CALIBRATE_TIMEOUT_S = 120.0
 # Research commands of YeahHandRobot that move the hand for a long time or change its limits.
 BLOCKED_IN_HAND_MODE = ("SWEEP", "KTEST", "CYCLE", "SUPPLY ")
 TELEMETRY = {"ROSPOS": "pos", "ROSLOAD": "load", "ROSVOLT": "volt", "ROSTEMP": "temp", "ROSAMPR": "ma"}
+
+
+WIFI_SETTINGS = Path(__file__).resolve().parents[2] / "dashboard" / ".env.local"  # written by wifi_setup.py
+
+
+class WifiPort:
+    """The WebSocket of the board with the few functions of serial.Serial that are used here."""
+
+    def __init__(self, host, token):
+        import websocket  # websocket-client
+
+        self.errors = (websocket.WebSocketException, OSError)
+        self.timeout_error = websocket.WebSocketTimeoutException
+        self.last_ping = 0.0
+        try:
+            self.ws = websocket.create_connection(f"ws://{host if ':' in host else host + ':81'}/", timeout=5)
+            self.ws.send(f"AUTH {token}")
+            if self.ws.recv() != "OK AUTH":
+                raise serial.SerialException("the board refused the token, run wifi_setup.py again")
+            self.ws.settimeout(0.1)
+        except self.errors as e:
+            raise serial.SerialException(str(e)) from e
+
+    def write(self, data):
+        try:
+            self.ws.send(data.decode("ascii").strip())
+        except self.errors as e:
+            raise serial.SerialException(str(e)) from e
+
+    def readline(self):
+        # The board stops a movement without these pings. They are sent here and not by a
+        # thread, so that they also end when this script hangs.
+        if time.monotonic() - self.last_ping > 0.3:
+            self.last_ping = time.monotonic()
+            self.write(b"PING")
+        try:
+            text = self.ws.recv()
+        except self.timeout_error:
+            return b""
+        except self.errors as e:
+            raise serial.SerialException(str(e)) from e
+        if not text:
+            raise serial.SerialException("connection closed")
+        return b"" if text.startswith("> ") else text.encode() + b"\n"  # "> " repeats a command
+
+    def flush(self):
+        pass
+
+    def reset_input_buffer(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.ws.close()
+
+
+def open_port(args):
+    if not args.wifi:
+        return serial.Serial(args.port, 115200, timeout=0.1, write_timeout=2)
+    try:
+        settings = dict(line.split("=", 1) for line in WIFI_SETTINGS.read_text().splitlines() if "=" in line)
+        host, token = settings["VITE_HAND_HOST"], settings["VITE_HAND_TOKEN"]
+    except (OSError, KeyError) as e:
+        raise serial.SerialException(f"no Wi-Fi settings, run wifi_setup.py first ({e})") from e
+    return WifiPort(host, token)
 
 
 class Stopped(Exception):
@@ -191,6 +260,7 @@ def parse_args():
     ap = argparse.ArgumentParser(description="Yeah Hand monitor with automatic STOP")
     ap.add_argument("--list", action="store_true", help="list the serial ports and exit")
     ap.add_argument("--port", help="Bluetooth serial port")
+    ap.add_argument("--wifi", action="store_true", help="use Wi-Fi with the settings of wifi_setup.py (ServoTest)")
     ap.add_argument("--mode", choices=["test", "hand"], help="sketch on the board: test = ServoTest, hand = YeahHandRobot")
     ap.add_argument("--max-ma", type=float, default=900, help="current limit of one servo in mA (default 900)")
     ap.add_argument("--max-temp", type=int, default=55, help="temperature limit in C (default 55)")
@@ -199,8 +269,8 @@ def parse_args():
     ap.add_argument("--register", default="hands_register.csv", help="CSV register written by provision_hand.py")
     ap.add_argument("commands", nargs="*", help="commands, sent one after the other")
     args = ap.parse_args()
-    if not args.list and not (args.port and args.mode and args.commands):
-        ap.error("--port, --mode and at least one command are required")
+    if not args.list and not ((args.port or args.wifi) and args.mode and args.commands):
+        ap.error("--port or --wifi, --mode and at least one command are required")
     if args.mode == "hand":
         for command in args.commands:
             if command.upper().startswith(BLOCKED_IN_HAND_MODE):
@@ -221,9 +291,9 @@ def main():
 
     signal.signal(signal.SIGTERM, interrupt)
     try:
-        port = serial.Serial(args.port, 115200, timeout=0.1, write_timeout=2)
+        port = open_port(args)
     except serial.SerialException as e:
-        print(f"Cannot open {args.port}: {e}", file=sys.stderr)
+        print(f"Cannot open {args.port or 'Wi-Fi'}: {e}", file=sys.stderr)
         return 1
     with port, open(args.log, "a", newline="", encoding="utf-8") as log:
         monitor = Monitor(port, args, log)
