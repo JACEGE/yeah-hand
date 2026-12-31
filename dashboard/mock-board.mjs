@@ -49,7 +49,7 @@ server.on("connection", (ws) => {
       return ws.send("OK AUTH");
     }
     clients.set(ws, Date.now());
-    if (text === "PING") return;
+    if (text === "PING") return ws.send("PONG");
     commander = ws;
     say(`> ${text}`);
     if (target !== null) return finish("STOPPED by you");

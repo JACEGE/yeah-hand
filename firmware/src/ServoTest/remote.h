@@ -6,7 +6,7 @@ Both offer the same functions, so the rest of the sketch does not know which one
 
 Wi-Fi: WebSocket server on port 81. The board joins a network (yeahhand.local) or opens its own
 hotspot (192.168.4.1). Name, password and access token come over USB from tools/wifi_setup.py and stay in the flash of the board, never in this file.
-A client first sends "AUTH <token>". Then it has to send "PING" all the time: a movement stops when
+A client first sends "AUTH <token>". Then it has to send "PING" all the time (answer "PONG"): a movement stops when
 the client that started it has been silent for LINK_TIMEOUT_MS.
 */
 #pragma once
@@ -227,7 +227,11 @@ class Remote : public Print {
       return;
     }
     lastSeen[n] = millis();
-    if (size == 0 || strcmp(text, "PING") == 0) return;
+    if (size == 0) return;
+    if (strcmp(text, "PING") == 0) {
+      server.sendTXT(n, "PONG");  // tells the client that the board still has power
+      return;
+    }
     char command[COMMAND_MAX_LEN];
     strlcpy(command, text, sizeof(command));
     commander = n;

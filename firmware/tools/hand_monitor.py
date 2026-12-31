@@ -80,7 +80,7 @@ class WifiPort:
             raise serial.SerialException(str(e)) from e
         if not text:
             raise serial.SerialException("connection closed")
-        return b"" if text.startswith("> ") else text.encode() + b"\n"  # "> " repeats a command
+        return b"" if text == "PONG" or text.startswith("> ") else text.encode() + b"\n"  # "> " repeats a command
 
     def flush(self):
         pass

@@ -48,13 +48,16 @@ export function useHand() {
       const ws = new WebSocket(URL);
       let authorised = false;
       let refused = false;
+      let answersPings = false; // older firmware does not
       let lastMessage = Date.now();
       socket.current = null;
       ws.onopen = () => ws.send(`AUTH ${TOKEN}`);
       ws.onmessage = ({ data }) => {
         const text = String(data);
         lastMessage = Date.now();
-        if (text === "OK AUTH") {
+        if (text === "PONG") {
+          answersPings = true;
+        } else if (text === "OK AUTH") {
           authorised = true;
           socket.current = ws;
           setBusy(false);
@@ -74,7 +77,13 @@ export function useHand() {
           note(text, /^(STOPPED|!!|FAILED|EMERGENCY)/.test(text) ? "stop" : "info");
         }
       };
-      ws.onclose = () => {
+      const lost = () => {
+        ws.onclose = null;
+        ws.onmessage = null;
+        ws.close();
+        onLost();
+      };
+      const onLost = () => {
         window.clearInterval(ping);
         socket.current = null;
         if (closed) return;
@@ -83,10 +92,11 @@ export function useHand() {
         setSamples([]);
         retry = window.setTimeout(open, refused ? 5000 : 1500);
       };
+      ws.onclose = onLost;
       ping = window.setInterval(() => {
         if (authorised && ws.readyState === WebSocket.OPEN) ws.send("PING");
-        // Without a motor the board says nothing, so silence only counts while values were arriving.
-        if (receiving.current && Date.now() - lastMessage > SILENCE_MS) ws.close();
+        // Without power the board cannot say goodbye. close() alone would wait for its answer.
+        if ((answersPings || receiving.current) && Date.now() - lastMessage > SILENCE_MS) lost();
       }, PING_MS);
       cleanup = () => ws.close();
     }
