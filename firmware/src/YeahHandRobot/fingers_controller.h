@@ -18,6 +18,7 @@ The License Notices
 #include <stdexcept>
 #include <SCServo.h>
 #include "BluetoothSerial.h"
+#include "hand_config.h"
 
 #include <vector>
 #include <functional>
@@ -38,6 +39,17 @@ static int limit(const int val, const int a, const int b) {
     return constrain(val, b, a);
 }
 
+/// Values as text, each one after a space (" 1 2 3"), for the replies with one value per servo.
+template<typename T>
+static String joinValues(const T values[], int count) {
+  String text;
+  for (int i = 0; i < count; i++) {
+    text += ' ';
+    text += (int)values[i];
+  }
+  return text;
+}
+
 static bool isClose(int value, int target, int tolerance) {
   return abs(value - target) <= tolerance;
 }
@@ -53,6 +65,11 @@ struct SafetyLimits {
 
 class FingersController {
 public:
+  constexpr static int MAX_SERVOS = 6;                    // size of the constant tables, the first SERVOS_SIZE entries are used
+  constexpr static int SERVOS_SIZE = HAND_SERVO_COUNT;    // servos of this hand, IDs 1..SERVOS_SIZE
+  constexpr static int FLEXION_SIZE = SERVOS_SIZE - 1;    // all but the thumb rotation
+  constexpr static bool HAS_LITTLE_SERVO = SERVOS_SIZE == 6;
+  constexpr static int ANY_MATRIX_COLS = 7;  //[INDEX, MIDDLE, RING, THUMB, THUMB_ROT, LITTLE, FACTOR]
 
   enum VectorIdx {
     Index = 0,
@@ -60,7 +77,8 @@ public:
     Ring = 2,
     Thumb = 3,
     ThumbRot = 4,
-    Factor = 5
+    Little = 5,  // six-servo hand only, last so that index + 1 = servo ID for every joint
+    Factor = 6
   };
 
   enum GraspType {
@@ -96,7 +114,7 @@ public:
   ~FingersController();
 
   // Setup
-  /// INSTALL: working torque at the preset caps, the 4 flexion servos to the tendon installation position, torque kept (no hold).
+  /// INSTALL: working torque at the preset caps, all servos to the tendon installation position, torque kept (no hold).
   void tendonInstallation();
   /// SETCENTER: stores the servo's current position as the centre of its range (servo EEPROM offset).
   void setCenterOfRange(int motor_id);
@@ -106,7 +124,7 @@ public:
   /// Writes a new bus ID into a servo's EEPROM (assembly only, no command calls it).
   void changeID(const int currentId, const int newId);
   /// Stores the current positions as range end (RANGE_MIN or RANGE_MAX) of several fingers.
-  void setRangeByCurrentPos(u8 IDN, VectorIdx IDXs[], u8 rangeIndex);
+  void setRangeByCurrentPos(u8 IDN, u8 IDs[], u8 rangeIndex);
   /// Stores the current position as range end of one finger.
   void setRangeByCurrentPos(VectorIdx IDX, u8 rangeIndex);
   /// SETPINCH: shifts the thumb flexion of PINCH1/PINCH2 by -40..40 (until restart).
@@ -130,14 +148,18 @@ public:
   int getPosFromFactor(int finger_idx, int factor);
   /// Servo position to factor 0..100; 0 if not calibrated.
   int getFactorFromPos(int finger_idx, s16 pos);
-  /// Copies one frame of a grasp matrix: 5 finger factors + the grasp factor of that frame; -1s if out of range.
-  void getDataFromTrajectory(GraspType grasp_type, int frame, int data[6]);
+  /// Copies one frame of a grasp matrix: one factor per VectorIdx + the grasp factor of that frame; -1s if out of range.
+  void getDataFromTrajectory(GraspType grasp_type, int frame, int data[ANY_MATRIX_COLS]);
   /// Number of frames of a grasp matrix.
   int getTrajectorySize(GraspType grasp_type);
-  /// VectorIdx (0..4) to servo bus ID (1..5).
+  /// VectorIdx to servo bus ID (index + 1).
   int getMotorIdByVectorIndex(const VectorIdx idx);
-  /// Servo bus ID (1..5) to VectorIdx (0..4); -1 if invalid.
+  /// Servo bus ID to VectorIdx (ID - 1); -1 if invalid.
   int getVectorIndexByMotorID(const int motor_id);
+  /// Bus IDs of all servos, in VectorIdx order.
+  static void getAllIds(u8 ids[SERVOS_SIZE]);
+  /// Bus IDs of the flexion servos: index, middle, ring, thumb and, on a six-servo hand, little.
+  static void getFlexionIds(u8 ids[FLEXION_SIZE]);
 
 
   // High Level
@@ -172,17 +194,17 @@ public:
   /// Torque limit register (48) of a servo, 0..1000; -1 on error.
   int readMaxTorque(const u8 ID);
   // ROS feedback
-  /// Factors 0..100 of the 5 servos (one sync read), for ROSPOS.
-  void readFactors(u8 factors[5]);
+  /// Factors 0..100 of all servos (one sync read), for ROSPOS.
+  void readFactors(u8 factors[SERVOS_SIZE]);
   void readFeedback(u8 IDN, u8 IDs[], s16 load[], u8 voltage[],
                     u8 temperature[], s16 current[]);
-  void readFeedback(s16 load[5], u8 voltage[5],
-                    u8 temperature[5], s16 current[5]);
+  void readFeedback(s16 load[SERVOS_SIZE], u8 voltage[SERVOS_SIZE],
+                    u8 temperature[SERVOS_SIZE], s16 current[SERVOS_SIZE]);
 
   // Print
   /// INFO: prints position, load, voltage, temperature, moving, current and torque limit of one servo.
   void printFeedback(const int id);
-  /// Prints the load of the 5 servos (debug).
+  /// Prints the load of all servos (debug).
   void printLoad();
 
 
@@ -228,60 +250,59 @@ public:
   static const u8 RING_ID = 3;
   static const u8 THUMB_ID = 4;
   static const u8 THUMB_R_ID = 5;
-  constexpr static int SERVO_IDs[5] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  constexpr static int SERVOS_SIZE = 5;
+  static const u8 LITTLE_ID = 6;  // six-servo hand only
 
 public:
   const int RANGE_MIN = 0;
   const int RANGE_MAX = 1;
-  int MOTORS_POS_RANGE[5][2] = { { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 } };
-  int LS_MOTORS_POS_TENDON_INSTALLATION[5] = { 512, 512, 512, 512, 1679 };
-  int RS_MOTORS_POS_TENDON_INSTALLATION[5] = { 3583, 3583, 3583, 3583, 2417 };
+  int MOTORS_POS_RANGE[MAX_SERVOS][2] = { { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 } };
+  int LS_MOTORS_POS_TENDON_INSTALLATION[MAX_SERVOS] = { 512, 512, 512, 512, 1679, 512 };
+  int RS_MOTORS_POS_TENDON_INSTALLATION[MAX_SERVOS] = { 3583, 3583, 3583, 3583, 2417, 3583 };
 
   // Positions
   // Factor convention: 0:Open 100:Closed
-  static const int ANY_MATRIX_COLS = 6;  //[INDEX, MIDDLE, RING, THUMB, THUMB_ROT, FACTOR]
+  // Columns: see ANY_MATRIX_COLS. LITTLE is ignored on a five-servo hand.
 
   int POWER_FRAMES = 3;
   int POWER_MATRIX[3][ANY_MATRIX_COLS] = {
-    { 0, 0, 0, 0, 90, 0 },
-    { 0, 0, 0, 60, 90, 30 },
-    { 100, 100, 100, 100, 90, 100 }
+    { 0, 0, 0, 0, 90, 0, 0 },
+    { 0, 0, 0, 60, 90, 0, 30 },
+    { 100, 100, 100, 100, 90, 100, 100 }
   };
 
   int BAR_FRAMES = 3;
   int BAR_MATRIX[3][ANY_MATRIX_COLS] = {
-    { 0, 0, 0, 0, 50, 0 },
-    { 100, 100, 100, 0, 50, 50 },
-    { 100, 100, 100, 100, 50, 100 }
+    { 0, 0, 0, 0, 50, 0, 0 },
+    { 100, 100, 100, 0, 50, 100, 50 },
+    { 100, 100, 100, 100, 50, 100, 100 }
   };
 
   int MONKEY_FRAMES = 4;  // rows of MONKEY_MATRIX (was 7: frames 4..6 read past the array)
   int MONKEY_MATRIX[4][ANY_MATRIX_COLS] = {
-    { 0, 0, 0, 0, 0, 0 },
-    { 50, 50, 50, 50, 0, 50 },
-    { 100, 100, 100, 50, 0, 75 },
-    { 100, 100, 100, 100, 0, 100 }
+    { 0, 0, 0, 0, 0, 0, 0 },
+    { 50, 50, 50, 50, 0, 50, 50 },
+    { 100, 100, 100, 50, 0, 100, 75 },
+    { 100, 100, 100, 100, 0, 100, 100 }
   };
 
   int PINCH_GRASP_THUMB_ROTATION = 80;
   int PINCH_GRASP_THUMB_FLEXION = 45;
   int PINCH1_FRAMES = 5;
   int PINCH1_MATRIX[7][ANY_MATRIX_COLS] = {
-    { 0,  90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 0 },  //60 safepinch
-    { 45, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 25 },
-    { 50, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 50 },
-    { 55, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 75 },
-    { 60, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 100 }
+    { 0, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 90, 0 },  //60 safepinch
+    { 45, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 90, 25 },
+    { 50, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 90, 50 },
+    { 55, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 90, 75 },
+    { 60, 90, 90, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 90, 100 }
   };
 
   int PINCH2_FRAMES = 5;
   int PINCH2_MATRIX[7][ANY_MATRIX_COLS] = {
-    {  0, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 0 },  //60 safepinch
-    { 45, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 25 },
-    { 50, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 50 },
-    { 55, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 75 },
-    { 60, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 100 }
+    { 0, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 0, 0 },  //60 safepinch
+    { 45, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 0, 25 },
+    { 50, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 0, 50 },
+    { 55, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 0, 75 },
+    { 60, 0, 0, PINCH_GRASP_THUMB_FLEXION, PINCH_GRASP_THUMB_ROTATION, 0, 100 }
   };
 
   const bool DEBUG_LOG = true;
@@ -298,20 +319,20 @@ private:
     .HOLD_LOAD = 80       // * 0.02 kg·cm * 80 = 1.6 kg·cm (holding phase, Nov 2026 thermal tests)
   };
 
-  int lastValidTemp[SERVOS_SIZE] = { -1, -1, -1, -1, -1 };  // index = servo id - 1
+  int lastValidTemp[SERVOS_SIZE];  // index = servo id - 1, -1 = none yet (set by the constructor)
   // Median filter of the temperature readings (5 s window, one reading per second per servo)
   static const int TEMP_WIN = 5;
   int tempWin[SERVOS_SIZE][TEMP_WIN] = {};
-  int tempWinPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  int tempWinCount[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  bool safetyTripped[SERVOS_SIZE] = { false, false, false, false, false };
-  bool hotWarned[SERVOS_SIZE] = { false, false, false, false, false };
+  int tempWinPos[SERVOS_SIZE] = {};
+  int tempWinCount[SERVOS_SIZE] = {};
+  bool safetyTripped[SERVOS_SIZE] = {};
+  bool hotWarned[SERVOS_SIZE] = {};
   // Last valid telemetry per servo (index = id - 1), returned when a sync read is missed
-  s16 fbLoad[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  u8 fbVolt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  u8 fbTemp[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  s16 fbCurrent[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  s16 fbPos[SERVOS_SIZE] = { 2048, 2048, 2048, 2048, 2048 };  // last valid position (readPositions)
+  s16 fbLoad[SERVOS_SIZE] = {};
+  u8 fbVolt[SERVOS_SIZE] = {};
+  u8 fbTemp[SERVOS_SIZE] = {};
+  s16 fbCurrent[SERVOS_SIZE] = {};
+  s16 fbPos[SERVOS_SIZE];  // last valid position (readPositions), 2048 until the first reading (set by the constructor)
 
 public:
   /// Early warning: WARN_TEMP_MARGIN degrees below OVER_TEMP the hand sends "WARN HOT"
@@ -321,7 +342,7 @@ public:
   int warnTemp() const { return limits.OVER_TEMP - WARN_TEMP_MARGIN; }
   /// Id of the hottest servo at or above warnTemp(), 0 if none; its temperature in *temp.
   int hotServo(int *temp) const;
-  /// Last valid temperature of a servo (id 1..5) read by safetyFeature(), -1 if none yet.
+  /// Last valid temperature of a servo read by safetyFeature(), -1 if none yet.
   int lastTemp(int id) const { return (id >= 1 && id <= SERVOS_SIZE) ? lastValidTemp[id - 1] : -1; }
   /// Called every second: reads current, load and temperature of each servo; WARN HOT / INFO COOL on the median temperature; cuts the torque on OVER_CURRENT, OVER_LOAD or OVER_TEMP and re-enables it when the fault is gone.
   void safetyFeature();
@@ -399,38 +420,40 @@ private:
   u16 respectTorqueLimits(u8 ID, u16 torque) const;
 
   // Holding phase state
-  /// Working torque per servo id (1..5), set by setMaxTorque(); 0 until CALIBRATE or INSTALL.
-  u16 work_torque[SERVOS_SIZE + 1] = { 0, 0, 0, 0, 0, 0 };  // working torque per servo id (1..5)
-  bool holdPending[SERVOS_SIZE] = { false, false, false, false, false };  // moving, hold when it stops (index = id - 1)
-  bool holdActive[SERVOS_SIZE] = { false, false, false, false, false };   // hold torque applied
-  unsigned long holdCheckAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };             // first check (300 ms after the start)
-  uint8_t holdStable[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };                    // consecutive checks without movement
-  s16 holdLastPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  bool carrying[SERVOS_SIZE] = { false, false, false, false, false };  // carrot running (goal ahead of the finger)
-  s16 carrotGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  u16 carrySpeed[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  u8 carryAcc[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  /// Working torque per servo id, set by setMaxTorque(); 0 until CALIBRATE or INSTALL.
+  u16 work_torque[SERVOS_SIZE + 1] = {};  // index = servo id
+  bool holdPending[SERVOS_SIZE] = {};  // moving, hold when it stops (index = id - 1)
+  bool holdActive[SERVOS_SIZE] = {};   // hold torque applied
+  unsigned long holdCheckAt[SERVOS_SIZE] = {};             // first check (300 ms after the start)
+  uint8_t holdStable[SERVOS_SIZE] = {};                    // consecutive checks without movement
+  s16 holdLastPos[SERVOS_SIZE] = {};
+  bool carrying[SERVOS_SIZE] = {};  // carrot running (goal ahead of the finger)
+  s16 carrotGoal[SERVOS_SIZE] = {};
+  u16 carrySpeed[SERVOS_SIZE] = {};
+  u8 carryAcc[SERVOS_SIZE] = {};
   int carrot_lead = 250;  // steps ahead of the finger (LEAD command, 0 = off)
-  bool following[SERVOS_SIZE] = { false, false, false, false, false };  // OFF: holding short of the goal, follow if it moves on
-  s16 followFrom[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };                       // position when the hold started
-  bool resyncPending[SERVOS_SIZE] = { false, false, false, false, false };  // goal to write again when moving = 0
-  s16 resyncGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  unsigned long resyncAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  s16 cmdGoal[SERVOS_SIZE] = { -1, -1, -1, -1, -1 };                      // last commanded goal (not the reached position)
+  bool following[SERVOS_SIZE] = {};  // OFF: holding short of the goal, follow if it moves on
+  s16 followFrom[SERVOS_SIZE] = {};                       // position when the hold started
+  bool resyncPending[SERVOS_SIZE] = {};  // goal to write again when moving = 0
+  s16 resyncGoal[SERVOS_SIZE] = {};
+  unsigned long resyncAt[SERVOS_SIZE] = {};
+  s16 cmdGoal[SERVOS_SIZE];                      // last commanded goal (not the reached position), -1 = none (set by the constructor)
   unsigned long hold_next_check = 0;
   bool stop_on_load_hit = false;
   bool hold_log = false;
   /// Before a move: records start position, direction and time of each servo (hold check).
   void noteMoveStart(u8 IDN, u8 IDs[], s16 Pos[]);
-  int8_t pushDir[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
-  s16 moveStartPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };          // position when the last move started
-  unsigned long moveStartMs[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };  // direction of the last move per servo (+1, -1, 0)
+  int8_t pushDir[SERVOS_SIZE] = {};
+  s16 moveStartPos[SERVOS_SIZE] = {};          // position when the last move started
+  unsigned long moveStartMs[SERVOS_SIZE] = {};  // direction of the last move per servo (+1, -1, 0)
   /// Reads a 2-byte register back and writes it again to that servo if it differs (max 3 times).
   void verifyWord(u8 id, u8 addr, u16 value);
   /// Goal positions by sync write, each one read back and written again if lost.
   void writeGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]);
   /// Raw sync write of torque limit registers (read back and rewritten if lost), no preset cap, torque stays on.
   void writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]);  // no torque off/on
+  /// Working torque of every servo at the caps of the preset.
+  void setPresetTorque();
   /// Before a movement: writes back work_torque to the listed servos that are in the holding phase.
   void restoreWorkTorque(u8 IDN, u8 IDs[]);
   /// Lowers the listed servos to HOLD_LOAD (never above their working torque) and marks them holding.

@@ -112,6 +112,16 @@ Libraries with automatic installation
 
 Alternatively, you can manually install these libraries by downloading them and placing them in your `Documents/Arduino/libraries` folder.
 
+Five or six servos
+==================
+`src/YeahHandRobot/hand_config.h` selects the hand before you build:
+
+* `HAND_SERVO_COUNT 6` (default): six-servo version, the little finger has its own servo with ID 6.
+* `HAND_SERVO_COUNT 5`: original hand, ring and little finger share servo ID 3.
+
+Give the sixth servo its ID with `UniversalFlexionServoRegistration`, like the other flexion servos.
+`YeahHandHuman` supports five servos only.
+
 Prepare the 'YeahHandHuman' sketch
 ==================================
 1. Open the Arduino IDE 2
