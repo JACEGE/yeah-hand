@@ -119,6 +119,9 @@ Five or six servos
 * `HAND_SERVO_COUNT 6` (default): six-servo version, the little finger has its own servo with ID 6.
 * `HAND_SERVO_COUNT 5`: original hand, ring and little finger share servo ID 3.
 
+`src/ServoTest` moves one built-in servo slowly and weakly over Bluetooth, sets its middle and gives it
+its ID. While the servo moves, any input stops it. Use it without spool and tendon.
+
 Give the sixth servo its ID with `UniversalFlexionServoRegistration`, like the other flexion servos.
 `YeahHandHuman` supports five servos only.
 
