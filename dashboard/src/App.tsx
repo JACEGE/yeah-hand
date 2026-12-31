@@ -82,6 +82,13 @@ export function App() {
 
           {!latest && <button className="wide" disabled={!canAsk} onClick={() => send("INFO")}>Find motor</button>}
 
+          <div className="row">
+            <label htmlFor="finger">Motor ID</label>
+            <select id="finger" value={newId} onChange={(e) => setNewId(+e.target.value)}>
+              {FINGERS.map((name, i) => <option key={name} value={i + 1}>{i + 1} {name}</option>)}
+            </select>
+            <button disabled={!canAsk || !latest} onClick={() => window.confirm(`Give this motor the ID ${newId} (${FINGERS[newId - 1]})?`) && send(`ID ${newId}`)}>Set ID</button>
+          </div>
           <label className="arm">
             <input type="checkbox" checked={armed} disabled={!online || !latest} onChange={(e) => setArmed(e.target.checked)} />
             Spool is off, my hand is on the 12 V plug
@@ -121,13 +128,6 @@ export function App() {
           <div className="row">
             <span>This position is the middle</span>
             <button disabled={!canAsk || !latest} onClick={() => window.confirm("Store this position as the middle?") && send("CENTER")}>Store</button>
-          </div>
-          <div className="row">
-            <label htmlFor="finger">Assign to</label>
-            <select id="finger" value={newId} onChange={(e) => setNewId(+e.target.value)}>
-              {FINGERS.map((name, i) => <option key={name} value={i + 1}>{i + 1} {name}</option>)}
-            </select>
-            <button disabled={!canAsk || !latest} onClick={() => window.confirm(`Give this motor the ID ${newId}?`) && send(`ID ${newId}`)}>Store</button>
           </div>
         </section>
 
