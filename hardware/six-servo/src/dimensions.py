@@ -117,6 +117,9 @@ SCREW_HOLE_RADIUS = 1.5
 BACK_PLATE_Y = -14.0
 SCREW_ROW_OFFSET = 10.25
 SCREW_HEAD_DIAMETER = 5.0
+SCREW_HOLE_LOOSE_DIAMETER = 2.3  # an M2 screw turns freely
+SCREW_HEAD_LOOSE_DIAMETER = 4.2
+SCREW_HOLE_THREAD_DIAMETER = 1.7  # an M2 screw cuts its thread
 SCREW_HEAD_Y = (-18.1, -15.6)
 # The heads of the servo screws are sunk, so that M2x5 screws reach 2.5 mm into the
 # servo. Wall: bearing surface of the original, and the side where the head is.
@@ -126,3 +129,8 @@ BACK_WALL = (-15.58, -1)
 THUMB_WALL = (19.31, 1)
 THUMB_SCREW_COLUMNS_X = (-21.4, -0.9)
 THUMB_BAY_Z = -130.6
+
+# The servo for the thumb flexion goes in from the back. The holders of the extension
+# tubes must stay out of its way: x and z range of the servo, plus 0.5 mm.
+THUMB_SERVO_X = (-24.0, 1.7)
+THUMB_SERVO_Z = (-159.9, -113.6)

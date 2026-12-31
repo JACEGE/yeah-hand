@@ -7,8 +7,10 @@ https://files.waveshare.com/upload/5/59/ST3215-3D.zip
 
 The script places the servo in all four bays of both hands and checks the body,
 the screws, the flange, the way in, and the spools of the little and ring finger.
+It also checks the way in for the two servos of the thumb.
 It exits with an error if something does not fit.
 """
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -37,6 +39,17 @@ FLANGE_FACE_Y = 9.6
 
 # Offset of the servo from the back plate, where its screw bosses touch it.
 SEAT_Y = -5.4
+
+# Thumb servos in the left hand: rotation, position, and the way in as a list of
+# positions. The flexion servo goes in from the back. The rotation servo goes in from
+# the front without its flange, and is lifted over the rim of its floor.
+THUMB_SERVOS = {
+    "thumb flexion": ((0, -90, 0), (-11.15, 9.05, -123.75), [(0, 0, 0), (0, -60, 0)]),
+    "thumb rotation": (
+        (-90, 0, 180), (-6.8, 2.1, -104.3),
+        [(0, 0, 0), (0, 0, 1.7), (0, 60, 1.7)],
+    ),
+}  # fmt: skip
 
 SCREW_DIAMETER = 2.0
 SCREWDRIVER_DIAMETER = 4.0
@@ -134,6 +147,22 @@ def largest_overlap(servo, skeleton, bay):
     return worst
 
 
+def check_thumb_servos(side, body, skeleton):
+    sign = 1 if side == "left" else -1
+    for name, (turn, position, way_in) in THUMB_SERVOS.items():
+        servo = body.rotate(turn)
+        if name == "thumb rotation" and side == "right":
+            servo = servo.rotate((0, 0, 180))
+        servo = servo.translate((sign * position[0], *position[1:]))
+        worst = 0.0
+        for start, end in zip(way_in, way_in[1:]):
+            steps = int(math.dist(start, end) * 2) + 1
+            for i in range(steps + 1):
+                shift = [a + (b - a) * i / steps for a, b in zip(start, end)]
+                worst = max(worst, (servo.translate(shift) ^ skeleton).volume())
+        report(f"{side}, {name}: way in, overlap", worst, "mm3", worst <= MAX_OVERLAP)
+
+
 def check_side(side, body, flange, source, stl_dir):
     sign = 1 if side == "left" else -1
     skeleton = load(stl_dir / side / f"skeleton-6-servo-{side}.stl")
@@ -169,6 +198,8 @@ def check_side(side, body, flange, source, stl_dir):
     for (first, a), (second, b) in zip(servos, servos[1:]):
         gap = a.min_gap(b, 10)
         report(f"{side}: {first} to {second} servo, gap", gap, "mm", gap >= MIN_SERVO_GAP)
+
+    check_thumb_servos(side, body, skeleton)
 
     # The spool sits on the flange. The assembly model shows it further inside.
     flange_y = SEAT_Y - FLANGE_FACE_Y

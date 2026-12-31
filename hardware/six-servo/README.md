@@ -22,6 +22,7 @@ There is a set for each hand, in `stl/right` and `stl/left`. The file names end 
 |---|---|---|
 | `test-piece-servo-bays` | nothing, optional fit test | 60 x 38 x 54 |
 | `skeleton-6-servo` | skeleton | 83 x 72 x 218 |
+| `tube-holder-little` | nothing, new part | 15 x 12 x 9 |
 | `lower-cover-back-6-servo` | lower back cover | 90 x 44 x 140 |
 | `lower-cover-front-6-servo` | lower front cover | 90 x 44 x 140 |
 | `upper-cover-back-6-servo` | upper back cover | 89 x 49 x 102 |
@@ -123,8 +124,14 @@ The way in was checked as well:
    the servo by about 17 degrees. Then screw the flange back on through the
    opening in the back plate.
 2. The other three servos go straight in from the front, with the flange mounted.
-3. Only the flange on the output side is needed.
-4. Measure the depth of the screw holes in the servo first. They are 1.6 mm deep in the
+3. The servo for the thumb flexion goes in from the back, with its output side to the
+   front. Then screw on `tube-holder-little` with one M2x8. This holder sits behind the
+   servo. In versions before 2026-12-31 it was part of the skeleton and blocked the
+   servo, so it has to be cut off there.
+4. The servo for the thumb rotation goes in from the front, without its flange. Lift it
+   by 2 mm over the rim of the floor.
+5. Only the flange on the output side is needed.
+6. Measure the depth of the screw holes in the servo first. They are 1.6 mm deep in the
    Waveshare model. If M2x5 is too long, put thin washers under the heads. The wall at the
    thumb rotation servo is only 1.4 mm thick and needs M2x3.
 

@@ -93,7 +93,7 @@ def build_tube_holders(source):
         ring_holder_block(dim.RING_HOLDER_TOP, dim.RING_HOLDER_BOTTOM),
         middle_holder_block(dim.MIDDLE_GUIDE_TOP, dim.MIDDLE_GUIDE_BOTTOM),
         middle_holder_block(dim.MIDDLE_HOLDER_TOP, dim.MIDDLE_HOLDER_BOTTOM),
-        extension.build_holders(),
+        extension.build_fixed_holders(),
     ]
     return union(blocks) - union(drills)
 
@@ -168,7 +168,10 @@ def build_skeleton(source):
             build_tube_holders(source),
         ]
     )
-    return solid - build_spool_recesses() - build_screw_pockets()
+    # Only the thread of the loose holder lies inside of the skeleton.
+    thread = extension.loose_holder_screw(dim.SCREW_HOLE_THREAD_DIAMETER)
+    thread = thread.trim_by_plane((0, 1, 0), extension.LOOSE_HOLDER_FACE_Y - 0.1)
+    return solid - build_spool_recesses() - build_screw_pockets() - thread
 
 
 def stretch_cover(shell):
@@ -210,6 +213,7 @@ def main(source, out_dir):
     skeleton = build_skeleton(source)
     parts = {
         "skeleton-6-servo": skeleton,
+        "tube-holder-little": extension.build_loose_holder(),
         "test-piece-servo-bays": between(skeleton, dim.TEST_BOTTOM_Z, dim.TEST_TOP_Z),
         "lower-cover-back-6-servo": build_cover_back(source),
         "lower-cover-front-6-servo": build_cover_front(source),

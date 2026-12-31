@@ -26,6 +26,13 @@ FOOT_HEIGHT = 0.2
 SPOOL_NECK_Y = -24.6
 SPOOL_NECK_RADIUS = 4.05
 
+# This lower holder sits behind the thumb flexion servo, so it is a separate part.
+# Position of its M2x8 screw, bearing surface of the head, and the face of the skeleton.
+LOOSE_HOLDER = "little"
+LOOSE_HOLDER_SCREW = (-27.2, -154.0)  # x, z
+LOOSE_HOLDER_HEAD_Y = -18.0
+LOOSE_HOLDER_FACE_Y = -15.6
+
 GROOVE_CLEARANCE = 0.3
 GROOVE_DEPTH = 12.0  # towards the skeleton, so that the cover can be put on
 
@@ -85,7 +92,7 @@ PATHS = {
         tube=(
             (-1.2, -19.0, -100), (2.3, -21.0, -107), (5.4, -23.8, -113),
             (8.8, -25.2, -120), (9.0, -25.2, -128), (6.5, -25.0, -140),
-            (4.6, SPOOL_NECK_Y, -146), (3.0, SPOOL_NECK_Y, -153),
+            (5.2, SPOOL_NECK_Y, -146), (4.2, SPOOL_NECK_Y, -153),
         ),
         spool=(dim.SHARED_FLANGE_X, RING_SPOOL_Z),
         upper_foot_y=-14.4,
@@ -145,28 +152,64 @@ def foot(x_min, x_max, y, z):
     return Manifold.cube(size).translate((x_min, y - FOOT_HEIGHT, z))
 
 
-def build_holders():
-    """Solid holders at both ends of every tube, before drilling."""
+def thumb_servo_way():
+    """Space behind the thumb flexion servo, which is put in from the back."""
+    (x_min, x_max), (z_min, z_max) = dim.THUMB_SERVO_X, dim.THUMB_SERVO_Z
+    box = Manifold.cube((x_max - x_min, 60, z_max - z_min))
+    return box.translate((x_min, -60, z_min))
+
+
+def build_holder_pair(path):
+    """Solid upper and lower holder of one tube, before drilling."""
     width = TUBE_OUTER_DIAMETER + 2 * WALL
-    holders = []
-    for path in PATHS.values():
-        ends = holder_ends(path.tube[0], path.tube[1], path.seat)
-        upper = Manifold.batch_hull(
-            [disc(point, width) for point in ends]
-            + [
-                foot(x - width / 2, x + width / 2, path.upper_foot_y, z)
-                for x, _, z in ends
-            ]
-        )
-        if path.upper_top_y > -math.inf:
-            upper = upper.trim_by_plane((0, 1, 0), path.upper_top_y)
-        ends = holder_ends(path.tube[-1], path.tube[-2], path.tendon_end)
-        lower = Manifold.batch_hull(
-            [disc(point, width) for point in ends]
-            + [foot(*path.lower_foot, z) for _, _, z in ends]
-        )
-        holders += [upper, lower]
-    return union(holders)
+    ends = holder_ends(path.tube[0], path.tube[1], path.seat)
+    upper = Manifold.batch_hull(
+        [disc(point, width) for point in ends]
+        + [
+            foot(x - width / 2, x + width / 2, path.upper_foot_y, z)
+            for x, _, z in ends
+        ]
+    )
+    if path.upper_top_y > -math.inf:
+        upper = upper.trim_by_plane((0, 1, 0), path.upper_top_y)
+    ends = holder_ends(path.tube[-1], path.tube[-2], path.tendon_end)
+    lower = Manifold.batch_hull(
+        [disc(point, width) for point in ends]
+        + [foot(*path.lower_foot, z) for _, _, z in ends]
+    )
+    return upper, lower
+
+
+def build_fixed_holders():
+    """All holders that are part of the skeleton, before drilling."""
+    pairs = {name: build_holder_pair(path) for name, path in PATHS.items()}
+    holders = [
+        holder
+        for name, (upper, lower) in pairs.items()
+        for holder in ((upper,) if name == LOOSE_HOLDER else (upper, lower))
+    ]
+    return union(holders) - thumb_servo_way()
+
+
+def build_loose_holder():
+    """Lower holder that is screwed on after the thumb flexion servo is in."""
+    _, lower = build_holder_pair(PATHS[LOOSE_HOLDER])
+    lower = lower.trim_by_plane((0, -1, 0), -LOOSE_HOLDER_FACE_Y)
+    return lower - build_drills() - loose_holder_screw(dim.SCREW_HOLE_LOOSE_DIAMETER)
+
+
+def loose_holder_screw(diameter):
+    """Hole for the M2x8 screw of the loose holder, with room for its head."""
+    x, z = LOOSE_HOLDER_SCREW
+    hole = rod((x, LOOSE_HOLDER_HEAD_Y, z), (x, LOOSE_HOLDER_HEAD_Y + 9, z), diameter)
+    head = Manifold.cylinder(20, dim.SCREW_HEAD_LOOSE_DIAMETER / 2, quality=48)
+    return hole + head.rotate((90, 0, 0)).translate((x, LOOSE_HOLDER_HEAD_Y, z))
+
+
+def build_holders():
+    """All holders, before drilling."""
+    _, loose = build_holder_pair(PATHS[LOOSE_HOLDER])
+    return build_fixed_holders() + loose
 
 
 def build_drills():
