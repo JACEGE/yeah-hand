@@ -19,6 +19,12 @@ The License Notices
 
 using namespace std::placeholders;
 
+// Servo names by id, for messages.
+static const char *servoName(int id) {
+  static const char *NAMES[] = { "?", "index flexion", "middle flexion", FingersController::HAS_LITTLE_SERVO ? "ring flexion" : "ring+little flexion", "thumb flexion", "thumb rotation", "little flexion" };
+  return (id >= 1 && id <= FingersController::SERVOS_SIZE) ? NAMES[id] : NAMES[0];
+}
+
 FingersController::GraspType FingersController::getGraspTypeByString(const String& cmd_string) {
 
   String cmd = cmd_string.substring(0, cmd_string.indexOf("\r\n"));
@@ -93,9 +99,8 @@ FingersController::~FingersController() {
 }
 
 void FingersController::tendonInstallation() {
-  // Working torque at the preset caps first: before CALIBRATE work_torque is 0, and the
-  // holding phase (restore before each move) would write a torque limit of 0, so the
-  // fingers after the first one would not move.
+  // Working torque at the preset caps first (LIM may have changed it).
+  allServosAnswer();  // only names the missing ones: the others can still be installed
   setPresetTorque();
   for (int IDX = 0; IDX < SERVOS_SIZE; IDX++) {
     int ID = getMotorIdByVectorIndex((VectorIdx)IDX);
@@ -139,7 +144,31 @@ void FingersController::setPinchOffset(int offset) {
   SerialBT->printf("Pinch grasp offset: %d\n", offset);
 }
 
-void FingersController::calibrateHand() {
+bool FingersController::allServosAnswer() {
+  bool all = true;
+  for (int id = 1; id <= SERVOS_SIZE; id++) {
+    bool found = false;
+    for (int tries = 0; tries < 3 && !found; tries++) found = st.Ping(id) == id;
+    if (!found) {
+      SerialBT->printf("ERR servo %d (%s) does not answer: check its ID, cable and the 12 V supply\n", id, servoName(id));
+      all = false;
+    }
+  }
+  return all;
+}
+
+bool FingersController::rangeIsValid(u8 ID, int closingDir) {
+  const int *range = MOTORS_POS_RANGE[getVectorIndexByMotorID(ID)];
+  int travel = (range[RANGE_MAX] - range[RANGE_MIN]) * closingDir;
+  if (travel >= MIN_CALIBRATED_TRAVEL) return true;
+  SerialBT->printf("ERR servo %d (%s) moved only %d steps from open to closed: check for a jam, a tight tendon or a wrong start position\n", ID, servoName(ID), travel);
+  return false;
+}
+
+bool FingersController::calibrateHand() {
+
+  // A missing servo would store -1 as its range and get wrong goals once it is back.
+  if (!allServosAnswer()) return false;
 
   // Two orders: all servos (index, middle, ring, thumb, thumb rotation, little) and the flexion
   // servos (index, middle, ring, thumb, little). The tables below hold MAX_SERVOS values, a
@@ -235,16 +264,19 @@ void FingersController::calibrateHand() {
 
   //waitKeyPress("Move the finger flexions (not the thumb) slightly back..");
   // Move the finger flexions (not the thumb) slightly back..
+  int pos;
   for (u8 ID : Flex_IDs) {
     if (ID == THUMB_ID) continue;
-    moveUntilLoadLimitHit(ID, readPos(ID) + FLEXION_INCREMENT, 4000, 250);
+    if (!readPosChecked(ID, pos)) return false;
+    moveUntilLoadLimitHit(ID, pos + FLEXION_INCREMENT, 4000, 250);
   }
 
   //waitKeyPress("Move Thumb Rotation slightly back");
   // Move Thumb Rotation slightly back
-  moveUntilLoadLimitHit(THUMB_R_ID, readPos(THUMB_R_ID) + THUMB_ROT_INCREMENT, 4000, 250);
+  if (!readPosChecked(THUMB_R_ID, pos)) return false;
+  moveUntilLoadLimitHit(THUMB_R_ID, pos + THUMB_ROT_INCREMENT, 4000, 250);
   // Store the min range positions (open flexion)
-  setRangeByCurrentPos(IDN, IDs, RANGE_MIN);
+  if (!setRangeByCurrentPos(IDN, IDs, RANGE_MIN)) return false;
 
   //waitKeyPress("Pre-position fingers for closing");
   // Pre-position fingers for closing
@@ -255,7 +287,11 @@ void FingersController::calibrateHand() {
   // Closed flexion calibration
   setMaxTorque(IDN_Flex, Flex_IDs, (u16[]){ 300, 300, 300, 500, 300 });
   moveUntilLoadLimitHit(IDN_Flex, Flex_IDs, END_POS_FOR_CLOSING, Speed, Acc);
-  setRangeByCurrentPos(IDN_Flex, Flex_IDs, RANGE_MAX);
+  if (!setRangeByCurrentPos(IDN_Flex, Flex_IDs, RANGE_MAX)) return false;
+  const int closingDir = FLEXION_INCREMENT > 0 ? 1 : -1;
+  bool rangesValid = true;
+  for (u8 ID : Flex_IDs) rangesValid = rangeIsValid(ID, closingDir) && rangesValid;  // name every bad servo
+  if (!rangesValid) return false;
 
   // Thumb Rotation Calibration..
   //waitKeyPress("Firstly open the thumb flexion");
@@ -267,14 +303,17 @@ void FingersController::calibrateHand() {
   // Calibrate Closed rotation
   setMaxTorque(THUMB_R_ID, 400);
   moveUntilLoadLimitHit(THUMB_R_ID, THUMB_ROTATION_END_POS, 4000, 250);
-  moveUntilLoadLimitHit(THUMB_R_ID, readPos(THUMB_R_ID) - THUMB_ROT_INCREMENT, 4000, 250);  // move slightly back
-  setRangeByCurrentPos(VectorIdx::ThumbRot, RANGE_MAX);
+  if (!readPosChecked(THUMB_R_ID, pos)) return false;
+  moveUntilLoadLimitHit(THUMB_R_ID, pos - THUMB_ROT_INCREMENT, 4000, 250);  // move slightly back
+  if (!setRangeByCurrentPos(VectorIdx::ThumbRot, RANGE_MAX)) return false;
 
   //waitKeyPress("Calibrate Open rotation");
   // Calibrate Open rotation
   moveUntilLoadLimitHit(THUMB_R_ID, THUMB_ROTATION_START_POS, 4000, 250);
-  moveUntilLoadLimitHit(THUMB_R_ID, readPos(THUMB_R_ID) + THUMB_ROT_INCREMENT, 4000, 250);  // move slightly back
-  setRangeByCurrentPos(VectorIdx::ThumbRot, RANGE_MIN);
+  if (!readPosChecked(THUMB_R_ID, pos)) return false;
+  moveUntilLoadLimitHit(THUMB_R_ID, pos + THUMB_ROT_INCREMENT, 4000, 250);  // move slightly back
+  if (!setRangeByCurrentPos(VectorIdx::ThumbRot, RANGE_MIN)) return false;
+  if (!rangeIsValid(THUMB_R_ID, closingDir)) return false;
 
   //waitKeyPress("Hand is Calibrated.");
   // Hand is Calibrated.
@@ -302,6 +341,7 @@ void FingersController::calibrateHand() {
     int posMax = getPosFromFactor(idx, 100);
     SerialBT->printf("%s(%d,%d)[%d deg]\n", LABELS[idx], posMin, posMax, degreeRange(posMin, posMax));
   }
+  return true;
 }
 
 int FingersController::getPosFromFactor(int finger_idx, int factor) {
@@ -474,6 +514,15 @@ void FingersController::getFlexionIds(u8 ids[FLEXION_SIZE]) {
 
 int FingersController::readPos(const u8 ID) {
   return st.ReadPos(ID);
+}
+
+bool FingersController::readPosChecked(const u8 ID, int &pos) {
+  for (int tries = 0; tries < 3; tries++) {
+    pos = st.ReadPos(ID);
+    if (pos >= 0) return true;
+  }
+  SerialBT->printf("ERR servo %d (%s) does not answer\n", ID, servoName(ID));
+  return false;
 }
 
 void FingersController::readFactors(u8 factors[SERVOS_SIZE]) {
@@ -871,6 +920,9 @@ bool FingersController::setPowerPreset(const String &name) {
   if (!p) return false;
   limits = p->limits;
   power_preset_name = p->name;
+  // A servo starts with its own limit (100 %). With these values the first movement, e.g. MOVE
+  // before CALIBRATE, already writes the limit of the preset (restoreWorkTorque()).
+  for (int id = 1; id <= SERVOS_SIZE; id++) work_torque[id] = presetTorque(id);
   return true;
 }
 
@@ -914,32 +966,34 @@ void FingersController::setMaxTorque(const u8 IDN, u8 IDs[], const u16 MaxTorque
   for (int i = 0; i < IDN; i++) verifyWord(IDs[i], SMS_STS_TORQUE_LIMIT_L, (u16)(bytes[i * 2] | (bytes[i * 2 + 1] << 8)));
 }
 
+u16 FingersController::presetTorque(u8 ID) const {
+  return respectTorqueLimits(ID, ID == THUMB_R_ID ? 200 : 1000);
+}
+
 void FingersController::setPresetTorque() {
   u8 IDs[SERVOS_SIZE];
   getAllIds(IDs);
-  const u16 finger = limits.MAX_LOAD;
-  const u16 torque[MAX_SERVOS] = { finger, finger, finger, (u16)limits.TF_MAX_LOAD, 200, finger };
+  u16 torque[SERVOS_SIZE];
+  for (int i = 0; i < SERVOS_SIZE; i++) torque[i] = presetTorque(IDs[i]);
   setMaxTorque(SERVOS_SIZE, IDs, torque);
 }
 
-void FingersController::setRangeByCurrentPos(u8 IDN, u8 IDs[], u8 rangeIndex) {
+bool FingersController::setRangeByCurrentPos(u8 IDN, u8 IDs[], u8 rangeIndex) {
   for (u8 i = 0; i < IDN; i++) {
-    setRangeByCurrentPos((VectorIdx)getVectorIndexByMotorID(IDs[i]), rangeIndex);
+    if (!setRangeByCurrentPos((VectorIdx)getVectorIndexByMotorID(IDs[i]), rangeIndex)) return false;
   }
+  return true;
 }
 
-void FingersController::setRangeByCurrentPos(VectorIdx IDX, u8 rangeIndex) {
-  MOTORS_POS_RANGE[IDX][rangeIndex] = readPos(getMotorIdByVectorIndex(IDX));
+bool FingersController::setRangeByCurrentPos(VectorIdx IDX, u8 rangeIndex) {
+  int pos;
+  if (!readPosChecked(getMotorIdByVectorIndex(IDX), pos)) return false;
+  MOTORS_POS_RANGE[IDX][rangeIndex] = pos;
   SerialBT->printf("Set IDX %d POS: %d\n", IDX, MOTORS_POS_RANGE[IDX][rangeIndex]);
+  return true;
 }
 
 // Safety
-// Servo names by id, for messages.
-static const char *servoName(int id) {
-  static const char *NAMES[] = { "?", "index flexion", "middle flexion", FingersController::HAS_LITTLE_SERVO ? "ring flexion" : "ring+little flexion", "thumb flexion", "thumb rotation", "little flexion" };
-  return (id >= 1 && id <= FingersController::SERVOS_SIZE) ? NAMES[id] : NAMES[0];
-}
-
 int FingersController::hotServo(int *temp) const {
   int hot = 0, hotT = -1;
   for (int i = 0; i < SERVOS_SIZE; i++) {

@@ -135,10 +135,14 @@ enum class FSM {
 };
 FSM gFsmState = FSM::Control;
 
-/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated, returns to FSM::Control and moves to the selected grasp's start pose.
+/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated if it succeeds, returns to FSM::Control and moves to the selected grasp's start pose.
 void doCalibrate() {
   reply("OK CALIBRATE: calibrating, keep clear of the fingers");
-  fc.calibrateHand();
+  g_calibrated = false;
+  if (!fc.calibrateHand()) {
+    reply("ERR CALIBRATE: hand NOT CALIBRATED, it does not move until a calibration succeeds");
+    return;
+  }
   g_calibrated = true;
   gFsmState = FSM::Control;  // back to control after INSTALL / TEST (decided 29/11)
   g_preparation = true;  // then move to the selected grasp's start position

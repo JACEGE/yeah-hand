@@ -120,13 +120,16 @@ public:
   void setCenterOfRange(int motor_id);
   //void updateCenterOfRange(IDN, IDXs, RANGE_MIN);
   /// CALIBRATE: drives every finger to its mechanical end stops with low torque limits and stores MOTORS_POS_RANGE (open = RANGE_MIN, closed = RANGE_MAX). Then sets the preset working torque. Blocking, a few seconds.
-  void calibrateHand();
+  /// Returns false, after naming the servo, if a servo does not answer or hardly moves between its end stops.
+  bool calibrateHand();
+  /// Pings every servo and names the missing ones. True if all answer.
+  bool allServosAnswer();
   /// Writes a new bus ID into a servo's EEPROM (assembly only, no command calls it).
   void changeID(const int currentId, const int newId);
-  /// Stores the current positions as range end (RANGE_MIN or RANGE_MAX) of several fingers.
-  void setRangeByCurrentPos(u8 IDN, u8 IDs[], u8 rangeIndex);
-  /// Stores the current position as range end of one finger.
-  void setRangeByCurrentPos(VectorIdx IDX, u8 rangeIndex);
+  /// Stores the current positions as range end (RANGE_MIN or RANGE_MAX) of several fingers. False if a servo does not answer.
+  bool setRangeByCurrentPos(u8 IDN, u8 IDs[], u8 rangeIndex);
+  /// Stores the current position as range end of one finger. False if the servo does not answer.
+  bool setRangeByCurrentPos(VectorIdx IDX, u8 rangeIndex);
   /// SETPINCH: shifts the thumb flexion of PINCH1/PINCH2 by -40..40 (until restart).
   void setPinchOffset(int offset);
 
@@ -177,6 +180,8 @@ public:
   int readLoad(const u8 ID);
   /// Present position (0..4095, 0.088 deg per step).
   int readPos(const u8 ID);
+  /// Present position, up to 3 tries. False, after naming the servo, if it does not answer.
+  bool readPosChecked(const u8 ID, int &pos);
   /// Internal temperature, deg C (raw, unfiltered).
   int readTemper(const u8 ID);
   /// Present current (6.5 mA units).
@@ -420,7 +425,7 @@ private:
   u16 respectTorqueLimits(u8 ID, u16 torque) const;
 
   // Holding phase state
-  /// Working torque per servo id, set by setMaxTorque(); 0 until CALIBRATE or INSTALL.
+  /// Working torque per servo id, set by setMaxTorque(); starts at the preset caps (setPowerPreset()).
   u16 work_torque[SERVOS_SIZE + 1] = {};  // index = servo id
   bool holdPending[SERVOS_SIZE] = {};  // moving, hold when it stops (index = id - 1)
   bool holdActive[SERVOS_SIZE] = {};   // hold torque applied
@@ -452,6 +457,12 @@ private:
   void writeGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]);
   /// Raw sync write of torque limit registers (read back and rewritten if lost), no preset cap, torque stays on.
   void writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]);  // no torque off/on
+  /// Smallest travel between the end stops that calibrateHand() accepts (about 18 deg).
+  static const int MIN_CALIBRATED_TRAVEL = 200;
+  /// True if the servo travelled far enough in the closing direction (+1 or -1); otherwise names it.
+  bool rangeIsValid(u8 ID, int closingDir);
+  /// Working torque of one servo at the caps of the preset.
+  u16 presetTorque(u8 ID) const;
   /// Working torque of every servo at the caps of the preset.
   void setPresetTorque();
   /// Before a movement: writes back work_torque to the listed servos that are in the holding phase.

@@ -110,6 +110,10 @@ interpolates every joint between them. Frame 0 is the start pose (prepareGrasp()
 
 ## Calibration (FingersController::calibrateHand())
 
+First every servo must answer; a missing one is named and nothing moves. The calibration also
+fails if a servo stops answering or moves less than 200 steps between open and closed. After a
+failure the hand stays NOT CALIBRATED. A tendon wound the wrong way is **not** detected.
+
 Blocking, a few seconds, each step with low torque limits so the fingers stop on their
 mechanical end stops:
 
@@ -138,7 +142,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
   | TEST | 600, 600, 250, 900, 60, 80 | manufacturer tests only, never for delivery |
 
 - **Working torque**: setMaxTorque() writes the limit capped by the preset and remembers it
-  in `work_torque[]`. Written live, with the torque on (switching the torque off and on would
+  in `work_torque[]`. It starts at the preset caps, so `MOVE` before `CALIBRATE` is limited too. Written live, with the torque on (switching the torque off and on would
   move the goal to the present position and the finger would stop pushing).
 - **Holding phase**, per servo: when a servo has finished its movement (on its goal, or its
   internal setpoint has reached the goal: the servo's *moving* flag is 0, which on an object
