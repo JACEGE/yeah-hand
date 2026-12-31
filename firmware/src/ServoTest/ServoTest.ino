@@ -36,6 +36,8 @@ SMS_STS st;
 BluetoothSerial SerialBT;
 int servoId = -1;
 int forcePercent = 10;
+bool logData = false;
+int peakCurrent = 0;  // of the last movement, x 6.5 mA
 
 int degToSteps(int deg) {
   return deg * 4096 / 360;
@@ -81,12 +83,28 @@ bool servoReady() {
   return scan() == 1;
 }
 
+int toMilliamps(int current) {
+  return current * 13 / 2;
+}
+
+/// LOG ON: one line every 100 ms during a movement, for a program on the computer.
+void logMovement(int pos, int current) {
+  static unsigned long last = 0;
+  if (!logData || millis() - last < 100) return;
+  last = millis();
+  SerialBT.printf("DATA id=%d pos=%d mA=%d load=%d C=%d V=%.1f\n", servoId, pos, toMilliamps(current),
+                  abs(st.ReadLoad(servoId)), st.ReadTemper(servoId), st.ReadVoltage(servoId) / 10.0);
+}
+
 /// Why a running movement has to stop now, nullptr if everything is fine.
 const char *stopReason(int pos) {
   if (SerialBT.available()) return "STOPPED by you";
   if (!SerialBT.hasClient()) return "STOPPED: Bluetooth link lost";
   if (pos < 0) return "STOPPED: servo does not answer";
-  if (abs(st.ReadCurrent(servoId)) >= CURRENT_LIMIT) return "STOPPED: too much current";
+  int current = abs(st.ReadCurrent(servoId));
+  peakCurrent = max(peakCurrent, current);
+  logMovement(pos, current);
+  if (current >= CURRENT_LIMIT) return "STOPPED: too much current";
   return nullptr;
 }
 
@@ -109,6 +127,7 @@ bool moveTo(int target) {
     return false;
   }
 
+  peakCurrent = 0;
   int checkPos = readPosition();
   const char *reason = stopReason(checkPos);
   if (!reason) {
@@ -130,6 +149,7 @@ bool moveTo(int target) {
     }
   }
   release();
+  SerialBT.printf("Highest current %d mA\n", toMilliamps(peakCurrent));
   if (reason) {
     SerialBT.println(reason);
     dropInput();
@@ -209,6 +229,7 @@ void printHelp() {
   SerialBT.println("CENTER        make this position the middle, does not move");
   SerialBT.println("ID 6          give the servo a new ID, 1 to 6");
   SerialBT.println("SCAN, SERVO 3 search, choose a servo");
+  SerialBT.println("LOG ON        measured values during a movement (LOG OFF)");
   SerialBT.println("While it moves, ANY input stops it.");
 }
 
@@ -226,7 +247,12 @@ bool parseNumber(const String &text, int minValue, int maxValue, int &value) {
 
 void processCommand(const String &cmd) {
   int value;
-  if (cmd == "SCAN") {
+  if (cmd == "STOP") {
+    if (servoId >= 0 && release()) SerialBT.println("OK, torque off");
+  } else if (cmd == "LOG ON" || cmd == "LOG OFF") {
+    logData = cmd == "LOG ON";
+    SerialBT.println(logData ? "OK, log on" : "OK, log off");
+  } else if (cmd == "SCAN") {
     scan();
   } else if (cmd.startsWith("SERVO ")) {
     if (!parseNumber(cmd.substring(6), 0, ID_MAX, value)) return;
@@ -271,4 +297,5 @@ void loop() {
   cmd.trim();
   cmd.toUpperCase();
   processCommand(cmd);
+  SerialBT.println("READY");
 }
