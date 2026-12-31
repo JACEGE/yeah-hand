@@ -17,6 +17,7 @@ Build these pages: `cd firmware && doxygen Doxyfile`, then open `docs/doxygen/ht
 | `hand_config.h` | `HAND_SERVO_COUNT`: 6 = six-servo version (default), 5 = original hand |
 | `version.h` | `FW_VERSION` (printed by FACTORY STATUS) |
 | `tools/provision_hand.py` | manufacturer: generates the password, provisions a hand over USB, appends to the register |
+| `tools/hand_monitor.py` | sends commands over Bluetooth, logs the servo values, sends STOP at a limit (docs/bringup-agent.md) |
 | `tools/emc_endurance_test.py` | manufacturer: opens/closes the hand over Bluetooth for hours, logs acknowledgements and temperatures |
 
 ## Servos and units
@@ -172,6 +173,13 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 The presets were measured by the manufacturer with five servos. With six servos the current
 of the supply can be up to one fifth higher; this has not been measured.
 
+## Emergency stop (FingersController::watch(), every 20 ms)
+
+A servo at `OVER_CURRENT` or `OVER_LOAD` in three readings in a row, or the command `STOP`, switches the torque of all
+servos off. The hand stays off until `RESET` and must be calibrated again. watch() also runs inside the blocking
+movements; `whileMoving()` in YeahHandRobot.ino keeps sending telemetry there. The research commands (`KTEST`, `SWEEP`)
+have waits without it. A lost Bluetooth link does not stop the hand.
+
 ## Safety (FingersController::safetyFeature(), every second)
 
 - Reads current, load and temperature of each servo.
@@ -213,6 +221,8 @@ of the supply can be up to one fifth higher; this has not been measured.
 | `KTEST <id> <start> <step> <steps> [settle ms]` | runKTest() | stiffness K = dLIM / \|dP\| |
 | `TEST` | — | sets FSM::Testing, does nothing |
 | `SERVICE OFF` | — | back to Control |
+
+`STOP`: torque off on every servo, also during a movement (whileMoving()). `RESET` ends the stop, then `CALIBRATE`.
 
 Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH2`, `0..100`,
 `ROS a b c d e [f]`, `FI|FM|FR|FT|RT|FL <0..100>`, `INFO <id>`, `POS`, `STOPONHIT [ON|OFF]`, `CONTROL`, `HELP`, `LOGOUT`,

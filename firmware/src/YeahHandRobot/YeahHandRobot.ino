@@ -21,6 +21,8 @@ Build environment used for the CE-assessed firmware:
 Command channels: Bluetooth Classic SPP and USB serial (921600), one command per line.
   Each channel has its own session: until "AUTH <password>" succeeds no other command is accepted.
   After power-on the hand does not move until it receives CALIBRATE (no automatic restart).
+  STOP:              torque off on every servo at once, also during a movement. RESET, then CALIBRATE to go on.
+                     The same stop follows by itself when a servo has a current or load peak.
   Normal commands:   CALIBRATE | TELEMETRY ON|OFF | POWER | BAR | MONKEY | PINCH1 | PINCH2 | <0..100> | ROS a b c d e [f]
                      FI|FM|FR|FT|RT|FL <0..100> | INFO <id> | POS | STOPONHIT [ON|OFF] | CONTROL
                      LOGOUT | SETPASS <old> <new> | PAIRING | UNPAIR ALL | SERVICE ON | HELP
@@ -107,6 +109,7 @@ void setup() {
   Serial.printf("Power preset: %s\n", fc.powerPresetName());
   fc.setStopOnLoadHit(loadStopOnLoadHit());
   markLogsStoppedByReset();
+  fc.setWhileMoving(whileMoving);
 
   // No movement at power-on (Machinery Directive Annex I 1.2.3 / 1.2.6): the hand
   // stays still until it receives CALIBRATE from an authenticated client.
@@ -139,7 +142,7 @@ FSM gFsmState = FSM::Control;
 void doCalibrate() {
   reply("OK CALIBRATE: calibrating, keep clear of the fingers");
   g_calibrated = false;
-  if (!fc.calibrateHand()) {
+  if (!fc.calibrateHand() || fc.emergencyStopped()) {
     reply("ERR CALIBRATE: hand NOT CALIBRATED, it does not move until a calibration succeeds");
     return;
   }
@@ -996,6 +999,12 @@ bool processServiceCommand(const String &cmd) {
   return true;
 }
 
+/// Commands that do not move the hand, accepted during an emergency stop.
+bool allowedWhileStopped(const String &cmd) {
+  return cmd.startsWith("INFO ") || cmd.startsWith("TELEMETRY ") || cmd.startsWith("SERVICE ") || cmd == "POS" || cmd == "HELP" ||
+         cmd == "SUPPLY" || cmd == "CYCLE LOG" || cmd == "TLOG SHOW";
+}
+
 /// Executes one command line of an authenticated or authenticating session. Order: AUTH/LOGOUT/SETPASS/PAIRING, authentication check, CYCLE stop, TELEMETRY, CALIBRATE, grasp, closure 0..100, ROS, FI..RT, INFO, POS, CONTROL, HELP, SERVICE ON, service commands.
 void processStringCmd(const String &cmd, HandSecurity::Session &session) {
   g_out = session.out;
@@ -1011,6 +1020,25 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
 
   if (!session.authenticated) {
     reply("ERR AUTH REQUIRED");
+    return;
+  }
+
+  if (cmd == "STOP") {
+    fc.emergencyStop("STOP command");
+    return;
+  }
+  if (cmd == "RESET") {
+    if (!fc.emergencyStopped()) {
+      reply("OK RESET: was not stopped");
+    } else if (fc.resetEmergencyStop()) {
+      reply("OK RESET: send CALIBRATE before other movements");
+    } else {
+      reply("ERR RESET: still stopped");
+    }
+    return;
+  }
+  if (fc.emergencyStopped() && !allowedWhileStopped(cmd)) {
+    reply("ERR STOPPED: send RESET first");
     return;
   }
 
@@ -1142,7 +1170,7 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
   if (cmd == "HELP") {
     g_out->printf("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, %s n, INFO id, POS, STOPONHIT [ON|OFF], CONTROL,\n",
                   FingersController::HAS_LITTLE_SERVO ? "ROS a b c d e [f], FI|FM|FR|FT|RT|FL" : "ROS a b c d e, FI|FM|FR|FT|RT");
-    reply("LOGOUT, SETPASS old new, PAIRING, UNPAIR ALL, SERVICE ON");
+    reply("STOP, RESET, LOGOUT, SETPASS old new, PAIRING, UNPAIR ALL, SERVICE ON");
     return;
   }
 
@@ -1189,9 +1217,56 @@ void sendRosFeedback(Stream &out) {
   out.printf("ROSAMPR%s\n", joinValues(ampr, n).c_str());
 }
 
-/// Reads one line, trims it; lines longer than MAX_LINE_LEN are dropped.
-bool readLine(Stream &in, String &line) {
-  line = in.readStringUntil('\n');
+/// Telemetry to the authenticated sessions, every 100 ms.
+void telemetryUpdate() {
+  static unsigned long t_prev = millis();
+  if (millis() - t_prev <= 100) return;
+  t_prev = millis();
+  if (HandSecurity::bluetoothSession().authenticated && g_telemetryBt) sendRosFeedback(SerialBT);
+  if (HandSecurity::usbSession().authenticated && g_telemetryUsb) sendRosFeedback(Serial);
+}
+
+// Input that arrived while a movement blocked the main loop, executed afterwards.
+String g_heldUsb;
+String g_heldBt;
+const size_t MAX_HELD_LEN = 2048;
+
+/// Moves the input of an authenticated channel to @p held. Returns true if a line is "STOP".
+bool holdInput(Stream &in, const HandSecurity::Session &session, String &held) {
+  if (!session.authenticated) return false;
+  while (in.available()) {
+    if (held.length() >= MAX_HELD_LEN) held = "";  // a flood of old commands is worthless, STOP must get through
+    char c = in.read();
+    held += c;
+    if (c != '\n') continue;
+    int start = held.length() - 1;
+    while (start > 0 && held[start - 1] != '\n') start--;
+    String line = held.substring(start);
+    line.trim();
+    if (line == "STOP") return true;
+  }
+  return false;
+}
+
+/// Called by FingersController during a movement: telemetry, and STOP from any channel.
+bool whileMoving() {
+  telemetryUpdate();
+  bool stop = holdInput(Serial, HandSecurity::usbSession(), g_heldUsb);
+  stop = holdInput(SerialBT, HandSecurity::bluetoothSession(), g_heldBt) || stop;
+  if (stop) g_heldUsb = g_heldBt = "";  // commands sent before STOP must not run after it
+  return stop;
+}
+
+/// Reads one line, first from @p held, and trims it; lines longer than MAX_LINE_LEN are dropped.
+bool readLine(Stream &in, String &held, String &line) {
+  int end = held.indexOf('\n');
+  if (end >= 0) {
+    line = held.substring(0, end);
+    held = held.substring(end + 1);
+  } else {
+    line = held + in.readStringUntil('\n');
+    held = "";
+  }
   line.trim();
   if (line.length() > MAX_LINE_LEN) {
     line = "";
@@ -1215,8 +1290,9 @@ void printProvisioningHelp(Stream &out) {
 void readChannel(Stream &in, HandSecurity::Session &session, bool isUsb) {
   String lastPosCmd = "";
   String cmd;
-  while (in.available()) {
-    if (!readLine(in, cmd)) continue;
+  String &held = isUsb ? g_heldUsb : g_heldBt;
+  while (in.available() || held.length() > 0) {
+    if (!readLine(in, held, cmd)) continue;
     if (isUsb && HandSecurity::handleFactoryCommand(cmd, in)) continue;
     if (!HandSecurity::isProvisioned()) {
       printProvisioningHelp(in);  // any other line on an unprovisioned hand
@@ -1239,6 +1315,7 @@ void readChannel(Stream &in, HandSecurity::Session &session, bool isUsb) {
 
 /// Bluetooth link lost: ends service mode, cancels pending motion; the hand holds its position (an object is not released).
 void enterSafeStateAfterLinkLoss() {
+  g_heldBt = "";
   g_telemetryBt = true;  // default for the next connection
   g_serviceMode = false;
   gFsmState = FSM::Control;
@@ -1260,6 +1337,11 @@ void loop() {
 
   readChannel(Serial, HandSecurity::usbSession(), true);
   readChannel(SerialBT, HandSecurity::bluetoothSession(), false);
+
+  if (fc.emergencyStopped()) {
+    g_calibrated = false;
+    stopCycle("emergency stop");
+  }
 
   cycleUpdate();
   tlogUpdate();
@@ -1305,14 +1387,7 @@ void loop() {
     delay(10);
   }
 
-  // Telemetry only to authenticated sessions
-  static auto t_prev_ros_feedback = millis();
-  auto t_now_ros_feedback = millis();
-  if (t_now_ros_feedback - t_prev_ros_feedback > 100) {
-    if (HandSecurity::bluetoothSession().authenticated && g_telemetryBt) sendRosFeedback(SerialBT);
-    if (HandSecurity::usbSession().authenticated && g_telemetryUsb) sendRosFeedback(Serial);
-    t_prev_ros_feedback = t_now_ros_feedback;
-  }
+  telemetryUpdate();
 
   fc.holdUpdate();  // holding phase: lower torque once the fingers have stopped
 

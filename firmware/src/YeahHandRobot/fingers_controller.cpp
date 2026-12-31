@@ -73,7 +73,63 @@ String FingersController::getGraspStringByType(FingersController::GraspType type
 }
 
 void FingersController::enableTorque(u8 ID, bool enable) {
+  if (enable && stopped) return;
   st.EnableTorque(ID, enable);
+}
+
+// ---------- Emergency stop ----------
+
+void FingersController::emergencyStop(const char *reason) {
+  stopped = true;
+  // First every servo once, then check them: the last one must not wait for the retries of the first.
+  for (int id = 1; id <= SERVOS_SIZE; id++) st.EnableTorque(id, 0);
+  for (int i = 0; i < SERVOS_SIZE; i++) {
+    const int id = i + 1;
+    bool off = false;
+    for (int tries = 0; tries < 3 && !off; tries++) {
+      off = st.readByte(id, SMS_STS_TORQUE_ENABLE) == 0;
+      if (!off) st.EnableTorque(id, 0);
+    }
+    if (!off) SerialBT->printf("ERR servo %d (%s) torque off not confirmed: PULL THE 12 V PLUG\n", id, servoName(id));
+    holdPending[i] = holdActive[i] = carrying[i] = following[i] = resyncPending[i] = false;
+    cmdGoal[i] = -1;
+    peakCount[i] = 0;
+  }
+  SerialBT->printf("EMERGENCY STOP: %s. Torque off, send RESET and then CALIBRATE\n", reason);
+}
+
+bool FingersController::resetEmergencyStop() {
+  int pos[SERVOS_SIZE];
+  for (int i = 0; i < SERVOS_SIZE; i++)
+    if (!readPosChecked(i + 1, pos[i])) return false;
+  stopped = false;
+  setPresetTorque();
+  for (int i = 0; i < SERVOS_SIZE; i++) st.WritePosEx(i + 1, pos[i], 0, 0);
+  return true;
+}
+
+bool FingersController::watch() {
+  if (stopped) return true;
+  if (while_moving && while_moving()) {
+    emergencyStop("STOP command");
+    return true;
+  }
+  if ((long)(millis() - next_peak_check) < 0) return false;
+  next_peak_check = millis() + PEAK_PERIOD_MS;
+  s16 load[SERVOS_SIZE], current[SERVOS_SIZE];
+  u8 voltage[SERVOS_SIZE], temperature[SERVOS_SIZE];
+  readFeedback(load, voltage, temperature, current);
+  for (int i = 0; i < SERVOS_SIZE; i++) {
+    bool peak = abs(current[i]) >= limits.OVER_CURRENT || abs(load[i]) >= limits.OVER_LOAD;
+    peakCount[i] = peak ? peakCount[i] + 1 : 0;
+    if (peakCount[i] < PEAK_SAMPLES) continue;
+    char reason[96];
+    snprintf(reason, sizeof(reason), "peak at servo %d (%s), current %d mA, load %d", i + 1, servoName(i + 1),
+             (int)(abs(current[i]) * 6.5), abs(load[i]));
+    emergencyStop(reason);
+    return true;
+  }
+  return false;
 }
 
 FingersController::FingersController(Stream* output)
@@ -816,6 +872,7 @@ void FingersController::move(u8 IDN, VectorIdx IDXs[], const u8 Factor[], u16 Sp
 }
 
 void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
+  if (stopped) return;
   // Only the servos with a new goal: a repeated command (e.g. ROS streamed at a fixed rate)
   // must not restore the working torque of a servo that is holding an object.
   u8 ids[SERVOS_SIZE];
@@ -870,6 +927,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
 
 void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
 
+  if (stopped) return;
   noteMoveStart(IDN, IDs, Pos);
   restoreWorkTorque(IDN, IDs);
   writeGoals(IDN, IDs, Pos, Speed, Acc);
@@ -879,10 +937,15 @@ void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 S
       resyncPending[IDs[i] - 1] = false;
       following[IDs[i] - 1] = false;
     }
-  delay(100);
   unsigned long t1 = millis();
+  while (millis() - t1 < 100) {  // let the movement start
+    if (watch()) return;
+    delay(5);
+  }
+  t1 = millis();
   const unsigned long TIMEOUT_MS = 6000;  // 6 second timeout
   while (!stalled(IDN, IDs)) {
+    if (watch()) return;
     delay(10);
     yield();
     if (millis() - t1 > TIMEOUT_MS) {
@@ -987,7 +1050,7 @@ bool FingersController::setRangeByCurrentPos(u8 IDN, u8 IDs[], u8 rangeIndex) {
 
 bool FingersController::setRangeByCurrentPos(VectorIdx IDX, u8 rangeIndex) {
   int pos;
-  if (!readPosChecked(getMotorIdByVectorIndex(IDX), pos)) return false;
+  if (stopped || !readPosChecked(getMotorIdByVectorIndex(IDX), pos)) return false;
   MOTORS_POS_RANGE[IDX][rangeIndex] = pos;
   SerialBT->printf("Set IDX %d POS: %d\n", IDX, MOTORS_POS_RANGE[IDX][rangeIndex]);
   return true;
@@ -1009,8 +1072,8 @@ int FingersController::hotServo(int *temp) const {
 void FingersController::safetyFeature() {
   for (int id = 1; id <= FingersController::SERVOS_SIZE; id++) {
     const int i = id - 1;
-    auto c = readCurrent(id);
-    auto l = readLoad(id);
+    auto c = abs(readCurrent(id));  // the sign is the direction, which depends on the hand side
+    auto l = abs(readLoad(id));
     auto t = readTemper(id);
 
     // Filter corrupted temperature values: out-of-range readings are dropped, the others go
@@ -1115,6 +1178,7 @@ void FingersController::verifyWord(u8 id, u8 addr, u16 value) {
 
 // Goals by sync write, then each one checked and written again if it was lost.
 void FingersController::writeGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
+  if (stopped) return;
   s16 p[SERVOS_SIZE];
   for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) p[i] = Pos[i];  // SyncWritePosEx changes the array
   st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
@@ -1171,6 +1235,7 @@ void FingersController::applyHoldTorque(u8 IDN, u8 IDs[]) {
 // middle got the hold torque at the start of the opening and opened very slowly.
 // Then: with stopOnLoadHit its goal becomes the reached position; it drops to HOLD_LOAD.
 void FingersController::holdUpdate() {
+  if (watch()) return;
   if ((long)(millis() - hold_next_check) < 0) return;
   hold_next_check = millis() + 20;
   // Carrot: move each carrying servo's goal forward, carrot_lead steps ahead of the finger.

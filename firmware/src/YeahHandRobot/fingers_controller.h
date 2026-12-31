@@ -189,7 +189,9 @@ public:
   /// Pings a servo and prints the result (debug).
   void pingTest(const u8 ID);
   /// SWEEP diagnosis: raw goal write (no hold logic, no verification).
-  void rawGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) { st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc); }
+  void rawGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
+    if (!stopped) st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
+  }
   /// Forget the commanded goals (the next move() writes every servo).
   void forgetGoals() {
     for (int i = 0; i < SERVOS_SIZE; i++) cmdGoal[i] = -1;
@@ -352,6 +354,19 @@ public:
   /// Called every second: reads current, load and temperature of each servo; WARN HOT / INFO COOL on the median temperature; cuts the torque on OVER_CURRENT, OVER_LOAD or OVER_TEMP and re-enables it when the fault is gone.
   void safetyFeature();
 
+  // ---------- Emergency stop ----------
+  /// Torque off on every servo until resetEmergencyStop(). Nothing moves in the meantime.
+  void emergencyStop(const char *reason);
+  bool emergencyStopped() const { return stopped; }
+  /// Ends the emergency stop: every servo holds its present position. False if one does not answer.
+  bool resetEmergencyStop();
+  /// Function called while a movement blocks the main loop; returns true to request an emergency stop.
+  void setWhileMoving(bool (*function)()) { while_moving = function; }
+  /// Stops the hand on a request of setWhileMoving() or if a servo reaches OVER_CURRENT or OVER_LOAD in
+  /// PEAK_SAMPLES readings in a row, PEAK_PERIOD_MS apart. Called during every movement and by
+  /// holdUpdate(). Returns true if the hand is stopped.
+  bool watch();
+
   /// Holding phase, per servo: after an asynchronous movement (move()), each servo drops to
   /// HOLD_LOAD as soon as IT has finished (target reached or stopped by the torque limit),
   /// independently of the other fingers; the working torque is restored before its next
@@ -383,12 +398,19 @@ public:
   int carrotLead() const { return carrot_lead; }
   bool stopOnLoadHit() const { return stop_on_load_hit; }
   bool anySafetyTripped() const {
+    if (stopped) return true;
     for (int i = 0; i < SERVOS_SIZE; i++)
       if (safetyTripped[i]) return true;
     return false;
   }
 
 private:
+  static const int PEAK_PERIOD_MS = 20;
+  static const int PEAK_SAMPLES = 3;
+  bool stopped = false;
+  bool (*while_moving)() = nullptr;
+  unsigned long next_peak_check = 0;
+  int peakCount[SERVOS_SIZE] = {};
   SMS_STS st;
   Stream* SerialBT;  // current output channel (Bluetooth or USB)
 
