@@ -45,6 +45,7 @@ class Remote : public Print {
 #include <WiFi.h>
 
 const unsigned long LINK_TIMEOUT_MS = 1500;
+const unsigned long CLIENT_TIMEOUT_MS = 5000;
 const int LINE_MAX_LEN = 160;
 const int COMMAND_MAX_LEN = 32;
 const int MIN_TOKEN_LEN = 16;
@@ -117,6 +118,7 @@ class Remote : public Print {
   bool online = false;
   bool hotspot = false;
   volatile bool allowed[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
+  bool occupied[WEBSOCKETS_SERVER_CLIENT_MAX] = {};  // connected, with or without token
   volatile unsigned long lastSeen[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
   volatile int commander = -1;
   char line[LINE_MAX_LEN];
@@ -135,6 +137,7 @@ class Remote : public Print {
       readSetup();
       watchNetwork();
       server.loop();
+      dropSilentClients();
       for (int i = 0; i < 10 && xQueueReceive(lines, text, 0); i++) broadcast(text);
       delay(2);
     }
@@ -205,6 +208,16 @@ class Remote : public Print {
     }
   }
 
+  /// A computer that changed its network never says goodbye. Its connection would keep one of the few places.
+  void dropSilentClients() {
+    for (int n = 0; n < WEBSOCKETS_SERVER_CLIENT_MAX; n++) {
+      if (!occupied[n] || millis() - lastSeen[n] < CLIENT_TIMEOUT_MS) continue;
+      allowed[n] = false;
+      occupied[n] = false;
+      server.disconnect(n);
+    }
+  }
+
   void broadcast(const char *text) {
     for (int n = 0; n < WEBSOCKETS_SERVER_CLIENT_MAX; n++)
       if (allowed[n]) server.sendTXT(n, text);
@@ -212,7 +225,11 @@ class Remote : public Print {
 
   void onEvent(uint8_t n, WStype_t type, uint8_t *data, size_t size) {
     if (n >= WEBSOCKETS_SERVER_CLIENT_MAX) return;
-    if (type == WStype_CONNECTED || type == WStype_DISCONNECTED) allowed[n] = false;
+    if (type == WStype_CONNECTED || type == WStype_DISCONNECTED) {
+      allowed[n] = false;
+      occupied[n] = type == WStype_CONNECTED;
+      lastSeen[n] = millis();
+    }
     if (type != WStype_TEXT) return;
     const char *text = reinterpret_cast<const char *>(data);
     if (!allowed[n]) {

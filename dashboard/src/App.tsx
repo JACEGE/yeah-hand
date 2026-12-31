@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Dial } from "./Dial";
+import { forgetPlace, Grip } from "./Grip";
 import { StripChart } from "./StripChart";
 import { type Link, type Sample, useHand } from "./useHand";
 
@@ -24,17 +25,20 @@ function saveCsv(samples: Sample[]) {
 }
 
 export function App() {
-  const { host, link, busy, chosen, history, latest, samples, log, send, note } = useHand();
+  const { host, link, busy, chosen, history, latest, samples, log, send, run, note } = useHand();
+  const [running, setRunning] = useState(false);
+  const stopCount = useRef(0);
   const [armed, setArmed] = useState(false);
   const [sweep, setSweep] = useState(30);
   const [newId, setNewId] = useState(1);
   const online = link === "online";
   const found = Object.keys(history).map(Number);
   const missing = FINGERS.map((_, i) => i + 1).filter((id) => !found.includes(id));
-  const canAsk = online && !busy;
+  const canAsk = online && !busy && !running;
   const canMove = canAsk && armed && latest !== null;
 
   const stop = useCallback(() => {
+    stopCount.current++; // ends a running Open or Close
     if (!send("STOP")) note("STOP not sent, no connection: pull the 12 V plug", "stop");
   }, [send, note]);
 
@@ -102,7 +106,7 @@ export function App() {
             <select id="finger" value={newId} onChange={(e) => setNewId(+e.target.value)}>
               {FINGERS.map((name, i) => <option key={name} value={i + 1}>{i + 1} {name}</option>)}
             </select>
-            <button disabled={!canAsk || !latest || found.length > 1} title="Connect only this one motor" onClick={() => window.confirm(`Give this motor the ID ${newId} (${FINGERS[newId - 1]})?`) && send(`ID ${newId}`)}>Set ID</button>
+            <button disabled={!canAsk || !latest || found.length > 1} title="Connect only this one motor" onClick={() => window.confirm(`Give this motor the ID ${newId} (${FINGERS[newId - 1]})?`) && send(`ID ${newId}`) && (forgetPlace(latest!.id), forgetPlace(newId))}>Set ID</button>
           </div>
           <label className="arm">
             <input type="checkbox" checked={armed} disabled={!online || !latest} onChange={(e) => setArmed(e.target.checked)} />
@@ -142,7 +146,7 @@ export function App() {
           </div>
           <div className="row">
             <span>This position is the middle</span>
-            <button disabled={!canAsk || !latest} onClick={() => window.confirm("Store this position as the middle?") && send("CENTER")}>Store</button>
+            <button disabled={!canAsk || !latest} onClick={() => window.confirm("Store this position as the middle?") && send("CENTER") && forgetPlace(latest!.id)}>Store</button>
           </div>
         </section>
 
@@ -153,6 +157,7 @@ export function App() {
             <div><dt>Peak, last minute</dt><dd>{samples.length ? Math.max(...samples.map((s) => s.mA)) : "–"} mA</dd></div>
             <div><dt>Position</dt><dd>{latest?.pos ?? "–"}</dd></div>
           </dl>
+          <Grip names={FINGERS} online={online} busy={busy} found={found} latest={latest} stopCount={stopCount} run={run} note={note} onRunning={setRunning} />
           <StripChart title="Current" unit="mA" samples={samples} value={(s) => s.mA} min={0} max={600} ticks={[0, 200, 400, 600]}
             limit={{ at: LIMIT_MA, label: "board switches off at 500 mA" }} />
           <StripChart title="Load" unit="of 1000" samples={samples} value={(s) => s.load} min={0} max={1000} ticks={[0, 500, 1000]} />

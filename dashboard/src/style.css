@@ -64,6 +64,16 @@ dl { display: flex; flex-wrap: wrap; gap: 8px 44px; padding-bottom: 16px; }
 dt { color: var(--soft); font-size: 13px; }
 dd { font-size: 21px; font-weight: 600; font-stretch: 90%; }
 
+.grip { border-top: 1px solid var(--rule); padding: 10px 0 14px; }
+.grip header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.grip header div, .go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.grip ul { list-style: none; padding: 0; margin: 10px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); column-gap: 32px; }
+.grip li { display: flex; gap: 14px; padding: 5px 0; border-top: 1px solid var(--faint); }
+.grip li label { flex: 1; display: flex; gap: 8px; }
+.grip li span { width: 88px; color: var(--soft); }
+.grip input { accent-color: var(--ink); }
+.go button { min-height: 48px; min-width: 130px; font-weight: 650; }
+
 .strip { border-top: 1px solid var(--rule); padding: 10px 0 12px; }
 .strip header, .log header { display: flex; justify-content: space-between; align-items: center; }
 .strip small { color: var(--soft); }
