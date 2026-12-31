@@ -89,7 +89,7 @@ Prepare the Arduino IDE for ESP32
 1. Install the Arduino IDE 2
 2. Open the Arduino IDE 2
 3. Open the Arduino Boards Manager
-	1. Install 'esp32' by Expressif Systems
+	1. Install 'esp32' by Espressif Systems, version 3.3.12. Do not use 4.x: it no longer supports BluetoothSerial by default
 
 
 Install the Libraries
