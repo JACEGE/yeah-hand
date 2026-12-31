@@ -6,6 +6,7 @@ It talks to the board directly over Wi-Fi. For now it tests single servos; YeahH
 1. Flash `firmware/src/ServoTest` (needs the Arduino library "WebSockets" 2.7.2 besides SCServo).
 2. 12 V unplugged, USB plugged in: `python firmware/tools/wifi_setup.py --port <USB port>`. It asks for the network
    (2.4 GHz) and writes `dashboard/.env.local` with the access token. Git ignores this file.
+   With `--hotspot NAME` the board opens its own network, and the computer has to join that one.
 3. In this folder: `npm install`, then `npm run dev` and open the address it prints. Node 18 or newer.
 
 STOP and the space bar switch the torque off. The board also stops a movement by itself: at 500 mA, when the servo is

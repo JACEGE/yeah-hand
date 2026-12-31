@@ -4,8 +4,8 @@ The link between ServoTest and the computer. Wi-Fi by default; Bluetooth with
   arduino-cli compile --build-property compiler.cpp.extra_flags=-DREMOTE_BLUETOOTH ...
 Both offer the same functions, so the rest of the sketch does not know which one is used.
 
-Wi-Fi: WebSocket server on port 81, name yeahhand.local. Network, password and access token come
-over USB from tools/wifi_setup.py and stay in the flash of the board, never in this file.
+Wi-Fi: WebSocket server on port 81. The board joins a network (yeahhand.local) or opens its own
+hotspot (192.168.4.1). Name, password and access token come over USB from tools/wifi_setup.py and stay in the flash of the board, never in this file.
 A client first sends "AUTH <token>". Then it has to send "PING" all the time: a movement stops when
 the client that started it has been silent for LINK_TIMEOUT_MS.
 */
@@ -115,6 +115,7 @@ class Remote : public Print {
   QueueHandle_t commands, lines;
   String token, setup;
   bool online = false;
+  bool hotspot = false;
   volatile bool allowed[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
   volatile unsigned long lastSeen[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
   volatile int commander = -1;
@@ -124,8 +125,6 @@ class Remote : public Print {
   void run() {
     store.begin("wifi");
     WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     WiFi.setHostname("yeahhand");
     connect();
@@ -148,24 +147,37 @@ class Remote : public Print {
       Serial.println("WIFI not set up");
       return;
     }
+    String password = store.getString("password", "");
+    hotspot = store.getBool("hotspot", false);
     WiFi.disconnect();
-    WiFi.begin(ssid.c_str(), store.getString("password", "").c_str());
+    WiFi.softAPdisconnect();
+    WiFi.mode(hotspot ? WIFI_AP : WIFI_STA);
+    WiFi.setSleep(false);
+    if (!hotspot) {
+      WiFi.begin(ssid.c_str(), password.c_str());
+    } else if (!WiFi.softAP(ssid.c_str(), password.c_str())) {
+      hotspot = false;
+      Serial.println("WIFI hotspot failed");
+    }
   }
 
+  String address() { return (hotspot ? WiFi.softAPIP() : WiFi.localIP()).toString(); }
+
   void watchNetwork() {
-    bool now = WiFi.status() == WL_CONNECTED;
+    bool now = hotspot || WiFi.status() == WL_CONNECTED;
     if (now == online) return;
     online = now;
     if (now) {
       MDNS.end();
       MDNS.begin("yeahhand");
-      Serial.printf("WIFI connected %s\n", WiFi.localIP().toString().c_str());
+      Serial.printf("WIFI connected %s\n", address().c_str());
     } else {
       Serial.println("WIFI lost");
     }
   }
 
-  /// USB: "WIFI <network>\t<password>\t<token>" stores the access, "STATUS" shows the address.
+  /// USB: "WIFI <network>\t<password>\t<token>" stores the access, "SPOT <name>\t..." the same for an
+  /// own hotspot, "STATUS" shows the address.
   void readSetup() {
     while (Serial.available()) {
       char c = Serial.read();
@@ -175,7 +187,8 @@ class Remote : public Print {
       }
       int a = setup.indexOf('\t');
       int b = setup.indexOf('\t', a + 1);
-      if (setup.startsWith("WIFI ") && a > 5 && b > a && (int)setup.length() - b - 1 >= MIN_TOKEN_LEN) {
+      if ((setup.startsWith("WIFI ") || setup.startsWith("SPOT ")) && a > 5 && b > a && (int)setup.length() - b - 1 >= MIN_TOKEN_LEN) {
+        store.putBool("hotspot", setup.startsWith("SPOT "));
         store.putString("ssid", setup.substring(5, a));
         store.putString("password", setup.substring(a + 1, b));
         store.putString("token", setup.substring(b + 1));
@@ -184,7 +197,7 @@ class Remote : public Print {
         Serial.println("WIFI stored");
         connect();
       } else if (setup == "STATUS") {
-        Serial.printf("STATUS wifi=%s ip=%s\n", online ? "connected" : "off", WiFi.localIP().toString().c_str());
+        Serial.printf("STATUS wifi=%s ip=%s\n", !online ? "off" : hotspot ? "hotspot" : "connected", address().c_str());
       } else {
         Serial.println("ERR");
       }
