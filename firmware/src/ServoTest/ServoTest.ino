@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
-Moves one servo slowly and weakly, to check it after it was built into the hand.
+Moves one servo slowly and weakly, to check it after it was built into the hand. Several servos may be
+connected: only the chosen one moves, STOP switches off all of them.
 Works before the servo has its ID. Controlled over Wi-Fi (see remote.h) with the dashboard or
 tools/hand_monitor.py.
 
@@ -16,6 +17,7 @@ Remove the spool and the tendon first: the program does not know the limits of a
 #define S_RXD 18
 #define S_TXD 19
 
+const int BROADCAST_ID = 0xFE;
 const int ID_MAX = 20;                // IDs searched by SCAN
 const int HAND_ID_MAX = 6;            // IDs that the ID command may assign
 const int MIN_SPEED = 5;              // deg/s; slower looks like a blocked servo
@@ -36,7 +38,8 @@ const int STALL_STEPS = 10;
 
 SMS_STS st;
 Remote remote;
-int servoId = -1;
+int servoId = -1;             // the chosen servo
+bool present[ID_MAX + 1];     // answered the last search
 int forcePercent = 10;
 int speedDeg = 10;    // deg/s
 bool logData = Remote::LOG_AT_START;
@@ -47,56 +50,93 @@ int degToSteps(int deg) {
 }
 
 /// Present position, up to 3 tries; -1 if the servo does not answer.
-int readPosition() {
+int readPosition(int id) {
   for (int tries = 0; tries < 3; tries++) {
-    int pos = st.ReadPos(servoId);
+    int pos = st.ReadPos(id);
     if (pos >= 0) return pos;
   }
   return -1;
 }
 
+int readPosition() {
+  return readPosition(servoId);
+}
+
 /// Torque off, read back. The gearbox still holds the servo in place.
-bool release() {
+bool release(int id) {
   for (int tries = 0; tries < 5; tries++) {
-    st.EnableTorque(servoId, 0);
-    if (st.readByte(servoId, SMS_STS_TORQUE_ENABLE) == 0) return true;
+    st.EnableTorque(id, 0);
+    if (st.readByte(id, SMS_STS_TORQUE_ENABLE) == 0) return true;
   }
-  remote.println("!! Could not switch the torque off: PULL THE 12 V PLUG");
+  remote.printf("!! Could not switch off the torque of servo %d: PULL THE 12 V PLUG\n", id);
   return false;
 }
 
-/// Searches the bus and selects the servo if there is exactly one.
+bool release() {
+  return release(servoId);
+}
+
+/// Torque off for every servo: first one message to all, then each known one is checked.
+void releaseAll() {
+  st.EnableTorque(BROADCAST_ID, 0);
+  int count = 0;
+  bool ok = true;
+  for (int id = 0; id <= ID_MAX; id++) {
+    if (!present[id]) continue;
+    count++;
+    ok = release(id) && ok;
+  }
+  if (count == 0) remote.println("Torque off sent, but no servo is known: use SCAN");
+  else if (ok) remote.printf("OK, torque off (%d servos)\n", count);
+}
+
+/// For programs: the servos that answer.
+void printPresent() {
+  char text[80] = "SERVOS";
+  for (int id = 0; id <= ID_MAX; id++)
+    if (present[id]) snprintf(text + strlen(text), sizeof(text) - strlen(text), " %d", id);
+  remote.println(text);
+}
+
+/// Searches the bus. Chooses the servo if there is exactly one, otherwise keeps the choice.
 int scan() {
   int count = 0;
   int found = -1;
   for (int id = 0; id <= ID_MAX; id++) {
-    if (st.Ping(id) != id) continue;
+    present[id] = st.Ping(id) == id || st.Ping(id) == id;
+    if (!present[id]) continue;
     remote.printf("Found servo with ID %d\n", id);
     found = id;
     count++;
   }
-  servoId = count == 1 ? found : -1;
+  if (count == 1) servoId = found;
+  else if (servoId >= 0 && !present[servoId]) servoId = -1;
   if (count == 0) remote.println("No servo found: check the cable and the 12 V supply");
-  if (count > 1) remote.println("More than one servo: connect only one, or choose with SERVO <id>");
+  if (count > 1 && servoId < 0) remote.println("More than one servo: choose with SERVO <id>");
+  printPresent();
   return count;
 }
 
 bool servoReady() {
   if (servoId >= 0 && st.Ping(servoId) == servoId) return true;
-  return scan() == 1;
+  int before = servoId;
+  scan();
+  if (before >= 0 && servoId >= 0) {  // never move another servo than the one that was chosen
+    remote.printf("Servo %d does not answer, now servo %d is chosen. Send the command again.\n", before, servoId);
+    return false;
+  }
+  return servoId >= 0;
 }
 
 int toMilliamps(int current) {
   return current * 13 / 2;
 }
 
-/// LOG ON: one line every 100 ms during a movement, every 250 ms at rest.
-void logValues(int pos, int current, bool moving) {
-  static unsigned long last = 0;
-  if (!logData || millis() - last < (moving ? 100 : 250)) return;
-  last = millis();
-  remote.printf("DATA id=%d pos=%d mA=%d load=%d C=%d V=%.1f force=%d speed=%d moving=%d\n", servoId, pos, toMilliamps(current),
-                  abs(st.ReadLoad(servoId)), st.ReadTemper(servoId), st.ReadVoltage(servoId) / 10.0, forcePercent, speedDeg, moving);
+/// LOG ON: one line every 100 ms during a movement, slower at rest.
+void logValues(int id, int pos, int current, bool moving) {
+  remote.printf("DATA id=%d pos=%d mA=%d load=%d C=%d V=%.1f force=%d speed=%d moving=%d chosen=%d\n", id, pos, toMilliamps(current),
+                abs(st.ReadLoad(id)), st.ReadTemper(id), st.ReadVoltage(id) / 10.0, forcePercent, speedDeg, moving,
+                id == servoId);
 }
 
 /// Why a running movement has to stop now, nullptr if everything is fine.
@@ -106,7 +146,11 @@ const char *stopReason(int pos) {
   if (pos < 0) return "STOPPED: servo does not answer";
   int current = abs(st.ReadCurrent(servoId));
   peakCurrent = max(peakCurrent, current);
-  logValues(pos, current, true);
+  static unsigned long lastLog = 0;
+  if (logData && millis() - lastLog >= 100) {
+    lastLog = millis();
+    logValues(servoId, pos, current, true);
+  }
   if (current >= CURRENT_LIMIT) return "STOPPED: too much current";
   return nullptr;
 }
@@ -152,6 +196,7 @@ bool moveTo(int target) {
   remote.printf("Highest current %d mA\n", toMilliamps(peakCurrent));
   if (reason) {
     remote.println(reason);
+    releaseAll();
     remote.dropInput();
   }
   return !reason;
@@ -203,7 +248,10 @@ void setCenter() {
 }
 
 void setId(int newId) {
-  if (scan() != 1) return;
+  if (scan() != 1) {
+    remote.println("FAILED: connect only the servo that gets the ID");
+    return;
+  }
   if (newId == servoId) {
     remote.println("The servo already has this ID");
     return;
@@ -213,8 +261,11 @@ void setId(int newId) {
   st.LockEprom(newId);
   delay(100);
   if (st.Ping(newId) == newId) {
+    present[servoId] = false;
+    present[newId] = true;
     servoId = newId;
     remote.printf("OK, the servo now has ID %d\n", newId);
+    printPresent();
   } else {
     remote.println("FAILED to set the ID");
     servoId = -1;
@@ -231,7 +282,7 @@ void printHelp() {
   remote.println("ID 6          give the servo a new ID, 1 to 6");
   remote.println("SCAN, SERVO 3 search, choose a servo");
   remote.println("LOG ON        measured values, also at rest (LOG OFF)");
-  remote.println("While it moves, ANY input stops it.");
+  remote.println("STOP          torque off, all servos. While one moves, ANY input stops it.");
 }
 
 /// Reads the number after a command. False, with a message, if it is not in the range.
@@ -249,7 +300,7 @@ bool parseNumber(const String &text, int minValue, int maxValue, int &value) {
 void processCommand(const String &cmd) {
   int value;
   if (cmd == "STOP") {
-    if (servoId >= 0 && release()) remote.println("OK, torque off");
+    releaseAll();
   } else if (cmd == "LOG ON" || cmd == "LOG OFF") {
     logData = cmd == "LOG ON";
     remote.println(logData ? "OK, log on" : "OK, log off");
@@ -258,7 +309,10 @@ void processCommand(const String &cmd) {
   } else if (cmd.startsWith("SERVO ")) {
     if (!parseNumber(cmd.substring(6), 0, ID_MAX, value)) return;
     bool found = st.Ping(value) == value;
-    if (found) servoId = value;
+    if (found) {
+      present[value] = true;
+      servoId = value;
+    }
     remote.printf(found ? "OK, servo %d\n" : "No servo with ID %d\n", value);
   } else if (cmd.startsWith("FORCE ")) {
     if (!parseNumber(cmd.substring(6), MIN_FORCE, MAX_FORCE, value)) return;
@@ -292,16 +346,26 @@ void setup() {
   remote.begin();
 }
 
-/// Values of the servo at rest. Only reads.
+/// Values at rest, one servo after the other. Only reads.
 void logAtRest() {
-  if (!logData || servoId < 0 || !remote.connected()) return;
-  int pos = readPosition();
-  if (pos < 0) {
-    remote.printf("Servo %d does not answer any more\n", servoId);
-    servoId = -1;
+  static int id = 0;
+  static unsigned long last = 0;
+  if (!logData || !remote.connected() || millis() - last < 50) return;
+  last = millis();
+  for (int i = 0; i <= ID_MAX; i++) {
+    id = (id + 1) % (ID_MAX + 1);
+    if (present[id]) break;
+  }
+  if (!present[id]) return;
+  int pos = readPosition(id);
+  if (pos >= 0) {
+    logValues(id, pos, abs(st.ReadCurrent(id)), false);
     return;
   }
-  logValues(pos, abs(st.ReadCurrent(servoId)), false);
+  remote.printf("Servo %d does not answer any more\n", id);
+  present[id] = false;
+  if (id == servoId) servoId = -1;
+  printPresent();
 }
 
 void loop() {

@@ -24,11 +24,13 @@ function saveCsv(samples: Sample[]) {
 }
 
 export function App() {
-  const { host, link, busy, latest, samples, log, send, note } = useHand();
+  const { host, link, busy, chosen, history, latest, samples, log, send, note } = useHand();
   const [armed, setArmed] = useState(false);
   const [sweep, setSweep] = useState(30);
   const [newId, setNewId] = useState(1);
   const online = link === "online";
+  const found = Object.keys(history).map(Number);
+  const missing = FINGERS.map((_, i) => i + 1).filter((id) => !found.includes(id));
   const canAsk = online && !busy;
   const canMove = canAsk && armed && latest !== null;
 
@@ -62,36 +64,49 @@ export function App() {
     };
   }, [stop]);
 
-  useEffect(() => {
-    if (!online) setArmed(false);
-  }, [online]);
+  useEffect(() => setArmed(false), [online, chosen]);
 
   return (
     <>
       <header className="top">
         <h1>Yeah Hand <span>test bench</span></h1>
         <p className={`link ${link}`} role="status">{linkText(link, host)}</p>
-        <button className="stop" onClick={stop}>STOP<small>space bar</small></button>
+        <button className="stop" onClick={stop}>STOP<small>all motors, space bar</small></button>
       </header>
 
       <main>
         <section className="motor">
-          <h2>{latest ? `Motor ${latest.id}` : "No motor"} <span>{latest && FINGERS[latest.id - 1]}</span></h2>
+          <div className="motors">
+            {FINGERS.map((name, i) => {
+              const id = i + 1;
+              const last = history[id]?.at(-1);
+              return (
+                <button key={id} aria-pressed={chosen === id} disabled={!canAsk || !found.includes(id)} onClick={() => send(`SERVO ${id}`)}>
+                  <b>{id}</b> {name}
+                  <span>{found.includes(id) ? (last ? `${last.mA} mA  ${last.C} °C` : "found") : "–"}</span>
+                </button>
+              );
+            })}
+          </div>
+          {found.length > 1 && missing.length > 0 && (
+            <p className="missing">Not found: {missing.join(", ")}. Check the cable, or whether two motors have the same ID.</p>
+          )}
+          <button className="wide" disabled={!canAsk} onClick={() => send("SCAN")}>Find motors</button>
+
+          <h2>{latest ? `Motor ${latest.id}` : found.length > 1 ? "Choose a motor" : "No motor"} <span>{latest && FINGERS[latest.id - 1]}</span></h2>
           <Dial angle={latest && toAngle(latest)} />
           <p className="angle">{latest ? `${toAngle(latest).toFixed(1)}°` : "–"}<small>{busy ? "working" : "from the middle"}</small></p>
-
-          {!latest && <button className="wide" disabled={!canAsk} onClick={() => send("INFO")}>Find motor</button>}
 
           <div className="row">
             <label htmlFor="finger">Motor ID</label>
             <select id="finger" value={newId} onChange={(e) => setNewId(+e.target.value)}>
               {FINGERS.map((name, i) => <option key={name} value={i + 1}>{i + 1} {name}</option>)}
             </select>
-            <button disabled={!canAsk || !latest} onClick={() => window.confirm(`Give this motor the ID ${newId} (${FINGERS[newId - 1]})?`) && send(`ID ${newId}`)}>Set ID</button>
+            <button disabled={!canAsk || !latest || found.length > 1} title="Connect only this one motor" onClick={() => window.confirm(`Give this motor the ID ${newId} (${FINGERS[newId - 1]})?`) && send(`ID ${newId}`)}>Set ID</button>
           </div>
           <label className="arm">
             <input type="checkbox" checked={armed} disabled={!online || !latest} onChange={(e) => setArmed(e.target.checked)} />
-            Spool is off, my hand is on the 12 V plug
+            Motor {latest?.id} can turn freely, my hand is on the 12 V plug
           </label>
 
           <div className="steps">

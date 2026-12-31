@@ -1,7 +1,8 @@
 # Dashboard
 
-Shows angle, current, load, temperature and voltage of the servo connected to a board with ServoTest, and moves it.
-It talks to the board directly over Wi-Fi. For now it tests single servos; YeahHandRobot still uses Bluetooth.
+Shows angle, current, load, temperature and voltage of the servos connected to a board with ServoTest. One of them is
+chosen and can be moved, STOP switches off all of them.
+It talks to the board directly over Wi-Fi. It moves one servo at a time; YeahHandRobot still uses Bluetooth.
 
 1. Flash `firmware/src/ServoTest` (needs the Arduino library "WebSockets" 2.7.2 besides SCServo).
 2. 12 V unplugged, USB plugged in: `python firmware/tools/wifi_setup.py --port <USB port>`. It asks for the network

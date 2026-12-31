@@ -20,7 +20,7 @@ h2 { font-size: 19px; }
 .link.refused, .link.no-token { color: var(--ink); font-weight: 600; }
 
 button, select { font: inherit; color: inherit; background: var(--key); border: 1px solid var(--rule); border-radius: 2px; padding: 6px 12px; min-height: 36px; }
-button { cursor: pointer; }
+button { cursor: pointer; white-space: nowrap; }
 button:hover:enabled { border-color: var(--ink); }
 button:active:enabled { background: var(--faint); }
 button:disabled, select:disabled { color: var(--soft); background: none; cursor: default; opacity: .65; }
@@ -32,6 +32,14 @@ button.stop:active:enabled { background: #8f0c16; }
 main { display: grid; grid-template-columns: 330px minmax(0, 1fr); max-width: 1380px; }
 .motor { padding: 20px 24px; border-right: 1px solid var(--rule); }
 .record { padding: 20px 24px; }
+
+.motors { border-bottom: 1px solid var(--rule); margin-bottom: 10px; }
+.motors button { display: flex; gap: 10px; width: 100%; border-width: 1px 0 0; border-radius: 0; background: none; text-align: left; padding: 7px 8px; }
+.motors button:hover:enabled { background: var(--faint); }
+.motors button[aria-pressed="true"] { background: var(--ink); color: var(--bg); opacity: 1; }
+.motors b { width: 12px; }
+.motors span { margin-left: auto; white-space: pre; }
+.missing { margin-bottom: 10px; }
 
 .dial { display: block; width: 100%; max-width: 270px; margin: 12px auto 0; overflow: visible; }
 .dial line { stroke: var(--rule); }

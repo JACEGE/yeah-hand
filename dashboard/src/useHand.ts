@@ -12,7 +12,9 @@ export const HISTORY_MS = 60_000;
 export type Sample = {
   time: number; id: number; pos: number; mA: number; load: number; C: number; V: number; force: number; moving: boolean;
   speed: number | null; // null: firmware without the SPEED command
+  chosen: boolean; // the servo that movements go to
 };
+const NONE: Sample[] = [];
 export type LogLine = { key: number; time: Date; text: string; kind: "sent" | "stop" | "info" };
 export type Link = "connecting" | "online" | "refused" | "no-token";
 
@@ -23,13 +25,14 @@ function parseSample(text: string): Sample | null {
     moving: v.moving === "1",
   };
   if (Object.values(s).some((x) => Number.isNaN(x))) return null;
-  return { ...s, speed: v.speed ? +v.speed : null };
+  return { ...s, speed: v.speed ? +v.speed : null, chosen: v.chosen !== "0" };
 }
 
 export function useHand() {
   const [link, setLink] = useState<Link>(TOKEN ? "connecting" : "no-token");
   const [busy, setBusy] = useState(false);
-  const [samples, setSamples] = useState<Sample[]>([]);
+  const [history, setHistory] = useState<Record<number, Sample[]>>({}); // by servo ID
+  const [chosen, setChosen] = useState<number | null>(null);
   const [log, setLog] = useState<LogLine[]>([]);
   const socket = useRef<WebSocket | null>(null);
   const key = useRef(0);
@@ -67,7 +70,14 @@ export function useHand() {
           refused = true;
         } else if (text.startsWith("DATA ")) {
           const s = parseSample(text);
-          if (s) setSamples((old) => [...old.filter((o) => s.time - o.time < HISTORY_MS && o.id === s.id), s]);
+          if (s) {
+            if (s.chosen) setChosen(s.id);
+            setHistory((old) => ({ ...old, [s.id]: [...(old[s.id] ?? []).filter((o) => s.time - o.time < HISTORY_MS), s] }));
+          }
+        } else if (text.startsWith("SERVOS")) {
+          const ids = text.split(" ").slice(1).map(Number);
+          setHistory((old) => Object.fromEntries(ids.map((id) => [id, old[id] ?? []])));
+          setChosen((old) => (old !== null && ids.includes(old) ? old : null));
         } else if (text.startsWith("> ")) {
           setBusy(true);
           note(text.slice(2), "sent");
@@ -89,7 +99,8 @@ export function useHand() {
         if (closed) return;
         if (authorised) note("Connection lost. The board stops a running movement by itself.", "stop");
         setLink(refused ? "refused" : "connecting");
-        setSamples([]);
+        setHistory({});
+        setChosen(null);
         retry = window.setTimeout(open, refused ? 5000 : 1500);
       };
       ws.onclose = onLost;
@@ -111,6 +122,7 @@ export function useHand() {
     };
   }, [note]);
 
+  const samples = (chosen !== null && history[chosen]) || NONE;
   const latest = samples.length > 0 ? samples[samples.length - 1] : null;
   const receiving = useRef(false);
   receiving.current = busy;
@@ -121,5 +133,5 @@ export function useHand() {
     return true;
   }, []);
 
-  return { host: HOST, link, busy, latest, samples, log, send, note };
+  return { host: HOST, link, busy, chosen, history, latest, samples, log, send, note };
 }
