@@ -18,7 +18,8 @@ Remove the spool and the tendon first: the program does not know the limits of a
 
 const int ID_MAX = 20;                // IDs searched by SCAN
 const int HAND_ID_MAX = 6;            // IDs that the ID command may assign
-const int SPEED = 150;                // steps/s, about 13 deg/s
+const int MIN_SPEED = 5;              // deg/s; slower looks like a blocked servo
+const int MAX_SPEED = 60;
 const int ACCELERATION = 10;          // x 100 steps/s^2
 const int DEFAULT_STEP_DEG = 10;
 const int MAX_STEP_DEG = 45;
@@ -37,6 +38,7 @@ SMS_STS st;
 Remote remote;
 int servoId = -1;
 int forcePercent = 10;
+int speedDeg = 10;    // deg/s
 bool logData = Remote::LOG_AT_START;
 int peakCurrent = 0;  // of the last movement, x 6.5 mA
 
@@ -93,8 +95,8 @@ void logValues(int pos, int current, bool moving) {
   static unsigned long last = 0;
   if (!logData || millis() - last < (moving ? 100 : 250)) return;
   last = millis();
-  remote.printf("DATA id=%d pos=%d mA=%d load=%d C=%d V=%.1f force=%d moving=%d\n", servoId, pos, toMilliamps(current),
-                  abs(st.ReadLoad(servoId)), st.ReadTemper(servoId), st.ReadVoltage(servoId) / 10.0, forcePercent, moving);
+  remote.printf("DATA id=%d pos=%d mA=%d load=%d C=%d V=%.1f force=%d speed=%d moving=%d\n", servoId, pos, toMilliamps(current),
+                  abs(st.ReadLoad(servoId)), st.ReadTemper(servoId), st.ReadVoltage(servoId) / 10.0, forcePercent, speedDeg, moving);
 }
 
 /// Why a running movement has to stop now, nullptr if everything is fine.
@@ -127,7 +129,7 @@ bool moveTo(int target) {
   int checkPos = readPosition();
   const char *reason = stopReason(checkPos);
   if (!reason) {
-    st.WritePosEx(servoId, target, SPEED, ACCELERATION);
+    st.WritePosEx(servoId, target, degToSteps(speedDeg), ACCELERATION);
     unsigned long checkTime = millis();
     while (true) {
       delay(10);
@@ -221,6 +223,7 @@ void printHelp() {
   remote.println("+ or -        move 10 deg (+20, -5: other angles up to 45)");
   remote.println("SWEEP 30      30 deg to both sides and back (up to 120)");
   remote.println("FORCE 10      force in percent, 5 to 30");
+  remote.println("SPEED 10      speed in degrees per second, 5 to 60");
   remote.println("INFO          position, temperature, voltage");
   remote.println("CENTER        make this position the middle, does not move");
   remote.println("ID 6          give the servo a new ID, 1 to 6");
@@ -259,6 +262,10 @@ void processCommand(const String &cmd) {
     if (!parseNumber(cmd.substring(6), MIN_FORCE, MAX_FORCE, value)) return;
     forcePercent = value;
     remote.printf("OK, force %d %%\n", forcePercent);
+  } else if (cmd.startsWith("SPEED ")) {
+    if (!parseNumber(cmd.substring(6), MIN_SPEED, MAX_SPEED, value)) return;
+    speedDeg = value;
+    remote.printf("OK, speed %d deg/s\n", speedDeg);
   } else if (cmd.startsWith("ID ")) {
     if (parseNumber(cmd.substring(3), 1, HAND_ID_MAX, value)) setId(value);
   } else if (cmd == "CENTER") {

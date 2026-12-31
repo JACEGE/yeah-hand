@@ -11,6 +11,7 @@ export const HISTORY_MS = 60_000;
 
 export type Sample = {
   time: number; id: number; pos: number; mA: number; load: number; C: number; V: number; force: number; moving: boolean;
+  speed: number | null; // null: firmware without the SPEED command
 };
 export type LogLine = { key: number; time: Date; text: string; kind: "sent" | "stop" | "info" };
 export type Link = "connecting" | "online" | "refused" | "no-token";
@@ -21,7 +22,8 @@ function parseSample(text: string): Sample | null {
     time: Date.now(), id: +v.id, pos: +v.pos, mA: +v.mA, load: +v.load, C: +v.C, V: +v.V, force: +v.force,
     moving: v.moving === "1",
   };
-  return Object.values(s).some((x) => Number.isNaN(x)) ? null : s;
+  if (Object.values(s).some((x) => Number.isNaN(x))) return null;
+  return { ...s, speed: v.speed ? +v.speed : null };
 }
 
 export function useHand() {

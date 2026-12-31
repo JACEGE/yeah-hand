@@ -98,6 +98,16 @@ export function App() {
             <button disabled={!canMove} onClick={runSweep}>Run</button>
           </div>
           <div className="row">
+            <label htmlFor="speed">Speed</label>
+            {latest && latest.speed === null ? (
+              <span>needs new firmware</span>
+            ) : (
+              <select id="speed" value={latest?.speed ?? 10} disabled={!canAsk || !latest} onChange={(e) => send(`SPEED ${e.target.value}`)}>
+                {[5, 10, 20, 30, 45, 60].map((v) => <option key={v} value={v}>{v} °/s</option>)}
+              </select>
+            )}
+          </div>
+          <div className="row">
             <label htmlFor="force">Force</label>
             <select id="force" value={latest?.force ?? 10} disabled={!canAsk || !latest} onChange={(e) => send(`FORCE ${e.target.value}`)}>
               {[5, 10, 15, 20, 25, 30].map((f) => <option key={f} value={f}>{f} %</option>)}

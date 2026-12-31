@@ -7,11 +7,11 @@ import { WebSocketServer } from "ws";
 const LIMIT_MA = 500;
 const server = new WebSocketServer({ host: "127.0.0.1", port: 8081 });
 const clients = new Map(); // socket -> time of the last message
-let pos = 2100, target = null, force = 10, id = -1, block = false, commander = null, sweep = [], ma = 0, blockedFor = 0;
+let pos = 2100, target = null, force = 10, speed = 10, id = -1, block = false, commander = null, sweep = [], ma = 0, blockedFor = 0;
 
 const say = (text) => clients.forEach((_, ws) => ws.send(text));
 const info = () => say(`Servo ${id}: position ${pos} (${Math.trunc(((pos - 2048) * 360) / 4096)} deg from the middle), 31 C, 12.1 V, force ${force} %`);
-const data = () => say(`DATA id=${id} pos=${pos} mA=${Math.round(ma)} load=${Math.round(ma / 3)} C=31 V=12.1 force=${force} moving=${target === null ? 0 : 1}`);
+const data = () => say(`DATA id=${id} pos=${pos} mA=${Math.round(ma)} load=${Math.round(ma / 3)} C=31 V=12.1 force=${force} speed=${speed} moving=${target === null ? 0 : 1}`);
 
 function finish(reason) {
   target = null; sweep = []; block = false; blockedFor = 0;
@@ -32,6 +32,7 @@ function command(text) {
     sweep = [pos - w, pos]; target = pos + w; return;
   }
   if (text.startsWith("FORCE ")) { force = Number(text.slice(6)); say(`OK, force ${force} %`); }
+  if (text.startsWith("SPEED ")) { speed = Number(text.slice(6)); say(`OK, speed ${speed} deg/s`); }
   if (text === "CENTER") { pos = 2048; say("OK, this position is now the middle"); }
   if (text === "STOP") say("OK, torque off");
   if (text.startsWith("ID ")) { id = Number(text.slice(3)); say(`OK, the servo now has ID ${id}`); }
@@ -66,7 +67,7 @@ setInterval(() => {
     if (ma >= LIMIT_MA) return finish("STOPPED: too much current");
     if (++blockedFor > 40) return finish("STOPPED: BLOCKED or too little force");
   } else {
-    pos += Math.sign(left) * Math.min(Math.abs(left), 7);
+    pos += Math.sign(left) * Math.min(Math.abs(left), Math.round((speed * 4096) / 360 / 20));
     ma = 90 + Math.random() * 40;
   }
   if (pos !== target) return;

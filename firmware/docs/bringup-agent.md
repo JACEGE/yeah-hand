@@ -97,7 +97,7 @@ Unplug 12 V before you change the servo. Every call is a movement of its own tha
 5. `ID <n>`: 1 index, 2 middle, 3 ring, 4 thumb flexion, 5 thumb rotation, 6 little finger. Label the servo.
 
 Keep a table: ID, highest current, temperature, result. Servos with a clearly higher current than the others rub
-somewhere. The force is 10 % by default; `FORCE 15` is acceptable if a servo does not start at all, with a yes.
+somewhere. The speed is 10 degrees per second; `SPEED 5` to `SPEED 60` changes it, with a yes for more than 10. The force is 10 % by default; `FORCE 15` is acceptable if a servo does not start at all, with a yes.
 Thumb rotation: `SWEEP` only while the thumb connector is not mounted, ask before each one. With the connector only
 small steps, otherwise it hits the frame.
 
