@@ -122,6 +122,9 @@ Five or six servos
 `src/ServoTest` moves one built-in servo slowly and weakly over Bluetooth, sets its middle and gives it
 its ID. While the servo moves, any input stops it. Use it without spool and tendon.
 
+`tools/hand_monitor.py` sends commands over Bluetooth, logs current, load and temperature and sends STOP at a limit.
+[docs/bringup-agent.md](docs/bringup-agent.md) lets Claude Code flash the board and guide you through the first tests.
+
 Give the sixth servo its ID with `UniversalFlexionServoRegistration`, like the other flexion servos.
 `YeahHandHuman` supports five servos only.
 

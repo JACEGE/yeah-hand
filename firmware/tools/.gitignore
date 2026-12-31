@@ -1,3 +1,4 @@
 hands_register*.csv
 emc_test_*.csv
 __pycache__/
+hand_log_*.csv
