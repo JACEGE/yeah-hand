@@ -36,6 +36,11 @@ export function App() {
     if (!send("STOP")) note("STOP not sent, no connection: pull the 12 V plug", "stop");
   }, [send, note]);
 
+  const chooseSpeed = (speed: number) => {
+    const question = `${speed}° per second?\n\nThe motor turns on for a moment after STOP. Use this only with nothing attached to it.`;
+    if (speed <= 60 || window.confirm(question)) send(`SPEED ${speed}`);
+  };
+
   const runSweep = () => {
     // The thumb connector hits the frame in a sweep, and the board cannot know whether it is mounted.
     const question = `Move ${sweep}° to both sides?\n\nThe spool must be off. On the thumb rotation motor the thumb connector must be off too.`;
@@ -102,8 +107,8 @@ export function App() {
             {latest && latest.speed === null ? (
               <span>needs new firmware</span>
             ) : (
-              <select id="speed" value={latest?.speed ?? 10} disabled={!canAsk || !latest} onChange={(e) => send(`SPEED ${e.target.value}`)}>
-                {[5, 10, 20, 30, 45, 60].map((v) => <option key={v} value={v}>{v} °/s</option>)}
+              <select id="speed" value={latest?.speed ?? 10} disabled={!canAsk || !latest} onChange={(e) => chooseSpeed(+e.target.value)}>
+                {[5, 10, 20, 30, 45, 60, 90, 120, 180].map((v) => <option key={v} value={v}>{v} °/s</option>)}
               </select>
             )}
           </div>

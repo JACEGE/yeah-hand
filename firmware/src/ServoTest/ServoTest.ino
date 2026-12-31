@@ -19,8 +19,8 @@ Remove the spool and the tendon first: the program does not know the limits of a
 const int ID_MAX = 20;                // IDs searched by SCAN
 const int HAND_ID_MAX = 6;            // IDs that the ID command may assign
 const int MIN_SPEED = 5;              // deg/s; slower looks like a blocked servo
-const int MAX_SPEED = 60;
-const int ACCELERATION = 10;          // x 100 steps/s^2
+const int MAX_SPEED = 180;
+const int MIN_ACCELERATION = 10;      // x 100 steps/s^2
 const int DEFAULT_STEP_DEG = 10;
 const int MAX_STEP_DEG = 45;
 const int MAX_SWEEP_DEG = 120;  // a finger needs about 205 deg in total
@@ -129,7 +129,9 @@ bool moveTo(int target) {
   int checkPos = readPosition();
   const char *reason = stopReason(checkPos);
   if (!reason) {
-    st.WritePosEx(servoId, target, degToSteps(speedDeg), ACCELERATION);
+    const int speed = degToSteps(speedDeg);
+    const int acceleration = max(MIN_ACCELERATION, speed / 25);  // full speed after about 0.25 s
+    st.WritePosEx(servoId, target, speed, acceleration);
     unsigned long checkTime = millis();
     while (true) {
       delay(10);
@@ -223,7 +225,7 @@ void printHelp() {
   remote.println("+ or -        move 10 deg (+20, -5: other angles up to 45)");
   remote.println("SWEEP 30      30 deg to both sides and back (up to 120)");
   remote.println("FORCE 10      force in percent, 5 to 30");
-  remote.println("SPEED 10      speed in degrees per second, 5 to 60");
+  remote.println("SPEED 10      speed in degrees per second, 5 to 180");
   remote.println("INFO          position, temperature, voltage");
   remote.println("CENTER        make this position the middle, does not move");
   remote.println("ID 6          give the servo a new ID, 1 to 6");
