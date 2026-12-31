@@ -89,7 +89,7 @@ Prepare the Arduino IDE for ESP32
 1. Install the Arduino IDE 2
 2. Open the Arduino IDE 2
 3. Open the Arduino Boards Manager
-	1. Install 'esp32' by Expressif Systems
+	1. Install 'esp32' by Espressif Systems, version 3.3.12. Do not use 4.x: it no longer supports BluetoothSerial by default
 
 
 Install the Libraries
@@ -111,6 +111,22 @@ Libraries with automatic installation
  	2. Search and install 'BluetoothSerial' by Henry Abrahamsen
 
 Alternatively, you can manually install these libraries by downloading them and placing them in your `Documents/Arduino/libraries` folder.
+
+Five or six servos
+==================
+`src/YeahHandRobot/hand_config.h` selects the hand before you build:
+
+* `HAND_SERVO_COUNT 6` (default): six-servo version, the little finger has its own servo with ID 6.
+* `HAND_SERVO_COUNT 5`: original hand, ring and little finger share servo ID 3.
+
+`src/ServoTest` moves one built-in servo slowly and weakly over Bluetooth, sets its middle and gives it
+its ID. While the servo moves, any input stops it. Use it without spool and tendon.
+
+`tools/hand_monitor.py` sends commands over Bluetooth, logs current, load and temperature and sends STOP at a limit.
+[docs/bringup-agent.md](docs/bringup-agent.md) lets Claude Code flash the board and guide you through the first tests.
+
+Give the sixth servo its ID with `UniversalFlexionServoRegistration`, like the other flexion servos.
+`YeahHandHuman` supports five servos only.
 
 Prepare the 'YeahHandHuman' sketch
 ==================================

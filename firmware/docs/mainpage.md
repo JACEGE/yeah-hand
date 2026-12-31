@@ -1,7 +1,7 @@
 # Yeah Hand firmware {#mainpage}
 
-Firmware of the Yeah Hand (ESP32-WROOM, Arduino core 3.3.x, five Feetech ST3215 servos on a
-1 Mbit/s bus). This page gives the overall picture; every function has its own page (see
+Firmware of the Yeah Hand (ESP32-WROOM, Arduino core 3.3.x, five or six Feetech ST3215 servos on
+a 1 Mbit/s bus). This page gives the overall picture; every function has its own page (see
 *Files* and *Classes*), with call graphs showing who calls it and what it calls.
 
 Build these pages: `cd firmware && doxygen Doxyfile`, then open `docs/doxygen/html/index.html`
@@ -14,8 +14,10 @@ Build these pages: `cd firmware && doxygen Doxyfile`, then open `docs/doxygen/ht
 | `YeahHandRobot.ino` | `setup()`, `loop()`, command parsing and dispatch, service and test commands (CYCLE, TLOG, KTEST), telemetry |
 | `fingers_controller.h/.cpp` | class FingersController: servo bus, calibration, grasp matrices, movements, torque limits, power presets, holding phase, safety check |
 | `security.h/.cpp` | namespace HandSecurity: provisioning, password sessions (AUTH), lockout, Bluetooth pairing window and encryption, FACTORY commands |
+| `hand_config.h` | `HAND_SERVO_COUNT`: 6 = six-servo version (default), 5 = original hand |
 | `version.h` | `FW_VERSION` (printed by FACTORY STATUS) |
 | `tools/provision_hand.py` | manufacturer: generates the password, provisions a hand over USB, appends to the register |
+| `tools/hand_monitor.py` | sends commands over Bluetooth, logs the servo values, sends STOP at a limit (docs/bringup-agent.md) |
 | `tools/emc_endurance_test.py` | manufacturer: opens/closes the hand over Bluetooth for hours, logs acknowledgements and temperatures |
 
 ## Servos and units
@@ -24,9 +26,14 @@ Build these pages: `cd firmware && doxygen Doxyfile`, then open `docs/doxygen/ht
 |---|---|---|
 | 1 | Index (0) | index flexion |
 | 2 | Middle (1) | middle flexion |
-| 3 | Ring (2) | ring + little flexion (one servo) |
+| 3 | Ring (2) | ring flexion (five-servo hand: ring + little) |
 | 4 | Thumb (3) | thumb flexion |
 | 5 | ThumbRot (4) | thumb rotation |
+| 6 | Little (5) | little flexion (six-servo hand only) |
+
+The little finger comes last, so the IDs 1..5 and the first five values of every message mean
+the same on both hands. `HAND_SERVO_COUNT` in `hand_config.h` selects the hand at build time;
+`FACTORY STATUS` shows `fw=v2.0-6servo` on a six-servo build.
 
 - Position: 0..4095, 0.088 deg per step.
 - **Factor**: 0..100, 0 = open, 100 = closed, mapped on the calibrated range
@@ -96,20 +103,25 @@ was hit on an object.
 ## Grasps
 
 A grasp is a matrix of frames (`POWER_MATRIX`, `BAR_MATRIX`, `MONKEY_MATRIX`, `PINCH1_MATRIX`,
-`PINCH2_MATRIX` in fingers_controller.h). Each row: factors of the 5 joints + the grasp
-factor of that frame. grasp() finds the two frames around the requested closure and
+`PINCH2_MATRIX` in fingers_controller.h). Each row: factors of the 6 joints + the grasp
+factor of that frame (the little finger column equals the ring finger and is ignored on a
+five-servo hand). grasp() finds the two frames around the requested closure and
 interpolates every joint between them. Frame 0 is the start pose (prepareGrasp()).
 `SETPINCH` shifts the thumb flexion of the pinch grasps.
 
 ## Calibration (FingersController::calibrateHand())
 
+First every servo must answer; a missing one is named and nothing moves. The calibration also
+fails if a servo stops answering or moves less than 200 steps between open and closed. After a
+failure the hand stays NOT CALIBRATED. A tendon wound the wrong way is **not** detected.
+
 Blocking, a few seconds, each step with low torque limits so the fingers stop on their
 mechanical end stops:
 
 1. Pre-position for opening (torque 250).
-2. Open to the end stops (75/100/75/150/200), step slightly back, store **RANGE_MIN**.
-3. Pre-position for closing (200), close to the end stops (300/300/300/500), store
-   **RANGE_MAX** of the 4 flexions.
+2. Open to the end stops (75/100/75/150/200, little 75), step slightly back, store **RANGE_MIN**.
+3. Pre-position for closing (200), close to the end stops (300/300/300/500, little 300),
+   store **RANGE_MAX** of the flexions.
 4. Thumb rotation: open the thumb flexion, rotate to both end stops (400), step back, store
    both ends.
 5. Open all (200), then working torque = preset caps (MAX_LOAD, TF_MAX_LOAD for the thumb,
@@ -131,7 +143,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
   | TEST | 600, 600, 250, 900, 60, 80 | manufacturer tests only, never for delivery |
 
 - **Working torque**: setMaxTorque() writes the limit capped by the preset and remembers it
-  in `work_torque[]`. Written live, with the torque on (switching the torque off and on would
+  in `work_torque[]`. It starts at the preset caps, so `MOVE` before `CALIBRATE` is limited too. Written live, with the torque on (switching the torque off and on would
   move the goal to the present position and the finger would stop pushing).
 - **Holding phase**, per servo: when a servo has finished its movement (on its goal, or its
   internal setpoint has reached the goal: the servo's *moving* flag is 0, which on an object
@@ -157,6 +169,16 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
   if it then moves on more than 30 steps (the object yields, slips or is removed) the carrot
   starts again up to the commanded goal, never beyond, with the working torque, then HOLD_LOAD again (soft objects,
   re-grasp, empty-grasp detection).
+
+The presets were measured by the manufacturer with five servos. With six servos the current
+of the supply can be up to one fifth higher; this has not been measured.
+
+## Emergency stop (FingersController::watch(), every 20 ms)
+
+A servo at `OVER_CURRENT` or `OVER_LOAD` in three readings in a row, or the command `STOP`, switches the torque of all
+servos off. The hand stays off until `RESET` and must be calibrated again. watch() also runs inside the blocking
+movements; `whileMoving()` in YeahHandRobot.ino keeps sending telemetry there. The research commands (`KTEST`, `SWEEP`)
+have waits without it. A lost Bluetooth link does not stop the hand.
 
 ## Safety (FingersController::safetyFeature(), every second)
 
@@ -200,9 +222,16 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 | `TEST` | — | sets FSM::Testing, does nothing |
 | `SERVICE OFF` | — | back to Control |
 
+`STOP`: torque off on every servo, also during a movement (whileMoving()). `RESET` ends the stop, then `CALIBRATE`.
+
 Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH2`, `0..100`,
-`ROS a b c d e`, `FI|FM|FR|FT|RT <0..100>`, `INFO <id>`, `POS`, `STOPONHIT [ON|OFF]`, `CONTROL`, `HELP`, `LOGOUT`,
+`ROS a b c d e [f]`, `FI|FM|FR|FT|RT|FL <0..100>`, `INFO <id>`, `POS`, `STOPONHIT [ON|OFF]`, `CONTROL`, `HELP`, `LOGOUT`,
 `SETPASS <old> <new>`, `PAIRING`, `UNPAIR ALL`, `SERVICE ON`.
+
+`ROS` takes the factors in the order of the table above: index, middle, ring, thumb, thumb
+rotation, little. With only five values on a six-servo hand the little finger follows the
+ring finger, so clients of the original hand still work. `ROSPOS`, `ROSLOAD`, `ROSVOLT`,
+`ROSTEMP` and `ROSAMPR` have one value per servo in the same order.
 
 ## Data kept in flash (NVS)
 
@@ -218,7 +247,8 @@ Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH
 - `moveFingerSync`, `moveFingerAsync`, `moveAllFingersToMiddlePosition` are declared in
   fingers_controller.h but not implemented or used.
 - `TEST` / FSM::Testing does nothing (its test function is commented out).
-- `POS` prints the 4 flexion servos only.
+- `POS` prints the flexion servos only (IDs 1, 2, 3, 4 and, with six servos, 6).
+- `tools/emc_endurance_test.py` and `tools/hold_thermal_test.py` read the temperatures of IDs 1..5 only.
 - safetyFeature() writes "torque on" to every healthy servo every second.
 - `MONKEY_FRAMES` was 7 while the matrix has 4 rows (fixed: no effect in practice, the
   search always stopped before row 4).

@@ -21,12 +21,16 @@ Build environment used for the CE-assessed firmware:
 Command channels: Bluetooth Classic SPP and USB serial (921600), one command per line.
   Each channel has its own session: until "AUTH <password>" succeeds no other command is accepted.
   After power-on the hand does not move until it receives CALIBRATE (no automatic restart).
-  Normal commands:   CALIBRATE | TELEMETRY ON|OFF | POWER | BAR | MONKEY | PINCH1 | PINCH2 | <0..100> | ROS a b c d e
-                     FI|FM|FR|FT|RT <0..100> | INFO <1..5> | POS | STOPONHIT [ON|OFF] | CONTROL
+  STOP:              torque off on every servo at once, also during a movement. RESET, then CALIBRATE to go on.
+                     The same stop follows by itself when a servo has a current or load peak.
+  Normal commands:   CALIBRATE | TELEMETRY ON|OFF | POWER | BAR | MONKEY | PINCH1 | PINCH2 | <0..100> | ROS a b c d e [f]
+                     FI|FM|FR|FT|RT|FL <0..100> | INFO <id> | POS | STOPONHIT [ON|OFF] | CONTROL
                      LOGOUT | SETPASS <old> <new> | PAIRING | UNPAIR ALL | SERVICE ON | HELP
+  <id> = servo 1..6 (1..5 on a five-servo hand, see hand_config.h). ROS: index, middle, ring, thumb,
+  thumb rotation, little; without the sixth value the little finger follows the ring finger.
   Service commands (only after SERVICE ON):
-                     INSTALL | TEST | CALIBRATE | SETCENTER <1..5> | SETPINCH <-40..40>
-                     LIM <1..5> <0..1000> | HOLD <0..1000> (test, not saved) | CYCLE <s> <n> [servo] (test) | CYCLE LOG | TLOG <min> / TLOG SHOW / TLOG OFF | KTEST <1..5> <start> <step> <steps> | MOVE <1..5> <0..4095> | SUPPLY [<preset>] | SERVICE OFF
+                     INSTALL | TEST | CALIBRATE | SETCENTER <id> | SETPINCH <-40..40>
+                     LIM <id> <0..1000> | HOLD <0..1000> (test, not saved) | CYCLE <s> <n> [servo] (test) | CYCLE LOG | TLOG <min> / TLOG SHOW / TLOG OFF | KTEST <id> <start> <step> <steps> | MOVE <id> <0..4095> | SUPPLY [<preset>] | SERVICE OFF
   Power presets (SUPPLY): torque limits that keep the supply current within a budget,
   stored in the hand and applied at start-up. Built in: 5A (default), 1A.
   Every other line is rejected with "ERR" and causes no motion.
@@ -50,10 +54,10 @@ BluetoothSerial SerialBT;
 SMS_STS st;
 FingersController fc(&SerialBT);
 
-/// Pings servo IDs 0..5 and prints which answer (debug, not called).
+/// Pings all servo IDs from 0 and prints which answer (debug, not called).
 void servoIdDiscovery() {
   SerialBT.println("Servo ID Discovery");
-  for (int i = 0; i <= 5; i++) {
+  for (int i = 0; i <= FingersController::SERVOS_SIZE; i++) {
     int ID = st.Ping(i);
     if (ID != -1) {
       SerialBT.print("Servo ID:");
@@ -105,6 +109,7 @@ void setup() {
   Serial.printf("Power preset: %s\n", fc.powerPresetName());
   fc.setStopOnLoadHit(loadStopOnLoadHit());
   markLogsStoppedByReset();
+  fc.setWhileMoving(whileMoving);
 
   // No movement at power-on (Machinery Directive Annex I 1.2.3 / 1.2.6): the hand
   // stays still until it receives CALIBRATE from an authenticated client.
@@ -133,10 +138,14 @@ enum class FSM {
 };
 FSM gFsmState = FSM::Control;
 
-/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated, returns to FSM::Control and moves to the selected grasp's start pose.
+/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated if it succeeds, returns to FSM::Control and moves to the selected grasp's start pose.
 void doCalibrate() {
   reply("OK CALIBRATE: calibrating, keep clear of the fingers");
-  fc.calibrateHand();
+  g_calibrated = false;
+  if (!fc.calibrateHand() || fc.emergencyStopped()) {
+    reply("ERR CALIBRATE: hand NOT CALIBRATED, it does not move until a calibration succeeds");
+    return;
+  }
   g_calibrated = true;
   gFsmState = FSM::Control;  // back to control after INSTALL / TEST (decided 29/11)
   g_preparation = true;  // then move to the selected grasp's start position
@@ -161,14 +170,14 @@ bool refuseIfHot(bool closing) {
   reply(msg);
   return true;
 }
-int g_lastRos[5] = { 0, 0, 0, 0, 0 };
-int g_lastFinger[5] = { 0, 0, 0, 0, 0 };
+int g_lastRos[FingersController::SERVOS_SIZE] = {};
+int g_lastFinger[FingersController::SERVOS_SIZE] = {};
 
 Stream *g_out = &Serial;  // channel of the command being executed
 
 // ---------- Endurance cycling (service command CYCLE, manufacturer tests) ----------
 // The hand alternates closure 100 and 0 of the selected grasp every period. Every 50
-// cycles it stores the cycle number, the time since the start and the five servo
+// cycles it stores the cycle number, the time since the start and the servo
 // temperatures in flash (namespace "yhcycle"), together with the maximum temperature of
 // each servo and the reason it stopped, so the record survives an app crash, a reset or
 // a power-off. CYCLE LOG prints it; the next CYCLE erases it. The cycle stops at the
@@ -179,7 +188,7 @@ const int CYCLE_LOG_MAX = 40;  // 40 entries x 50 cycles = 2000 cycles
 struct CycleEntry {
   uint16_t cycle;
   uint32_t secs;
-  int8_t t[5];
+  int8_t t[FingersController::SERVOS_SIZE];
 };
 bool g_cycleActive = false;
 bool g_cycleClosed = false;
@@ -188,7 +197,7 @@ unsigned long g_cycleNext = 0;
 unsigned long g_cycleStartMs = 0;
 long g_cycleCount = 0;
 long g_cycleTotal = 0;
-int g_cycleServo = 0;  // 0 = selected grasp; 1..5 = only that servo (CYCLE <s> <n> <servo>)
+int g_cycleServo = 0;  // 0 = selected grasp; otherwise only that servo (CYCLE <s> <n> <servo>)
 void moveFinger(FingersController::VectorIdx idx, int factor);
 /// CYCLE: closes (100) or opens (0) the selected grasp, or only the servo g_cycleServo.
 void cycleClose(bool close) {
@@ -198,7 +207,7 @@ void cycleClose(bool close) {
     moveFinger((FingersController::VectorIdx)fc.getVectorIndexByMotorID(g_cycleServo), close ? 100 : 0);
   }
 }
-int8_t g_cycleMax[5] = { -1, -1, -1, -1, -1 };
+int8_t g_cycleMax[FingersController::SERVOS_SIZE] = {};  // set at the start of CYCLE
 Stream *g_cycleOut = nullptr;
 
 /// True if the CYCLE output channel can be written (never blocks on a lost Bluetooth link).
@@ -208,16 +217,22 @@ bool cycleOutReady() {
   return true;
 }
 
-/// Prints the cycle count and the 5 servo temperatures.
+/// Last valid temperature of every servo.
+void readLastTemps(int8_t temps[]) {
+  for (int i = 0; i < FingersController::SERVOS_SIZE; ++i) temps[i] = (int8_t)fc.lastTemp(i + 1);
+}
+
+/// Prints the cycle count and the servo temperatures.
 void printCycleTemps(const char *tag) {
   if (!cycleOutReady()) return;
-  g_cycleOut->printf("%s %ld T: %d %d %d %d %d\n", tag, g_cycleCount, fc.lastTemp(1), fc.lastTemp(2), fc.lastTemp(3),
-                     fc.lastTemp(4), fc.lastTemp(5));
+  int8_t temps[FingersController::SERVOS_SIZE];
+  readLastTemps(temps);
+  g_cycleOut->printf("%s %ld T:%s\n", tag, g_cycleCount, joinValues(temps, FingersController::SERVOS_SIZE).c_str());
 }
 
 /// Updates the maximum temperature of each servo during CYCLE.
 void cycleUpdateMax() {
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < FingersController::SERVOS_SIZE; ++i) {
     int t = fc.lastTemp(i + 1);
     if (t > g_cycleMax[i]) g_cycleMax[i] = (int8_t)t;
   }
@@ -246,7 +261,7 @@ void cycleLogAppend() {
     p.getBytes("e", e, sizeof(e));
     e[cnt].cycle = (uint16_t)g_cycleCount;
     e[cnt].secs = (millis() - g_cycleStartMs) / 1000UL;
-    for (int i = 0; i < 5; ++i) e[cnt].t[i] = (int8_t)fc.lastTemp(i + 1);
+    readLastTemps(e[cnt].t);
     p.putBytes("e", e, sizeof(e));
     p.putUChar("cnt", cnt + 1);
   }
@@ -275,12 +290,13 @@ void printCycleLog() {
   CycleEntry e[CYCLE_LOG_MAX];
   if (cnt > 0) p.getBytes("e", e, sizeof(e));
   for (int i = 0; i < cnt; ++i) {
-    g_out->printf("CYCLE %u t=%lum%02lus T: %d %d %d %d %d\n", e[i].cycle, (unsigned long)(e[i].secs / 60),
-                  (unsigned long)(e[i].secs % 60), e[i].t[0], e[i].t[1], e[i].t[2], e[i].t[3], e[i].t[4]);
+    g_out->printf("CYCLE %u t=%lum%02lus T:%s\n", e[i].cycle, (unsigned long)(e[i].secs / 60),
+                  (unsigned long)(e[i].secs % 60), joinValues(e[i].t, FingersController::SERVOS_SIZE).c_str());
   }
-  int8_t mx[5] = { -1, -1, -1, -1, -1 };
+  int8_t mx[FingersController::SERVOS_SIZE];
+  for (int8_t &t : mx) t = -1;
   p.getBytes("max", mx, sizeof(mx));
-  g_out->printf("CYCLE MAX T: %d %d %d %d %d\n", mx[0], mx[1], mx[2], mx[3], mx[4]);
+  g_out->printf("CYCLE MAX T:%s\n", joinValues(mx, FingersController::SERVOS_SIZE).c_str());
   uint32_t dur = p.getUInt("dur", 0);
   g_out->printf("CYCLE END %s after %u cycles, %lum%02lus\n", p.getString("end", "-").c_str(), p.getUInt("k", 0),
                 (unsigned long)(dur / 60), (unsigned long)(dur % 60));
@@ -327,22 +343,22 @@ void cycleUpdate() {
 }
 
 // ---------- Temperature/position recorder (service command TLOG, manufacturer tests) ----------
-// Every <minutes> stores the time since start, the five servo temperatures and positions
+// Every <minutes> stores the time since start, the servo temperatures and positions
 // in flash (namespace "yhtlog", up to 60 records). It runs in the background, is not
 // stopped by other commands or by a link loss, stops when full, with TLOG OFF or at a
 // reset. TLOG SHOW prints the record (also after a reset or a power-off).
 const int TLOG_MAX = 60;
 struct TlogEntry {
   uint32_t secs;
-  int16_t p[5];
-  int8_t t[5];
+  int16_t p[FingersController::SERVOS_SIZE];
+  int8_t t[FingersController::SERVOS_SIZE];
 };
 bool g_tlogActive = false;
 unsigned long g_tlogPeriodMs = 300000UL;
 unsigned long g_tlogNext = 0;
 unsigned long g_tlogStartMs = 0;
 
-/// TLOG: appends one record (time, 5 temperatures, 5 positions) to NVS "yhtlog"; stops when full (60).
+/// TLOG: appends one record (time, temperatures and positions of all servos) to NVS "yhtlog"; stops when full (60).
 void tlogRecord() {
   Preferences p;
   p.begin("yhtlog", false);
@@ -356,10 +372,8 @@ void tlogRecord() {
   TlogEntry e[TLOG_MAX];
   if (cnt > 0) p.getBytes("e", e, sizeof(e));
   e[cnt].secs = (millis() - g_tlogStartMs) / 1000UL;
-  for (int i = 0; i < 5; ++i) {
-    e[cnt].t[i] = (int8_t)fc.lastTemp(i + 1);
-    e[cnt].p[i] = (int16_t)fc.readPos(i + 1);
-  }
+  readLastTemps(e[cnt].t);
+  for (int i = 0; i < FingersController::SERVOS_SIZE; ++i) e[cnt].p[i] = (int16_t)fc.readPos(i + 1);
   p.putBytes("e", e, sizeof(e));
   p.putUChar("cnt", cnt + 1);
   p.end();
@@ -398,14 +412,14 @@ void tlogShow() {
   TlogEntry e[TLOG_MAX];
   if (cnt > 0) p.getBytes("e", e, sizeof(e));
   for (int i = 0; i < cnt; ++i) {
-    g_out->printf("TLOG t=%lum T: %d %d %d %d %d P: %d %d %d %d %d\n", (unsigned long)(e[i].secs / 60), e[i].t[0],
-                  e[i].t[1], e[i].t[2], e[i].t[3], e[i].t[4], e[i].p[0], e[i].p[1], e[i].p[2], e[i].p[3], e[i].p[4]);
+    g_out->printf("TLOG t=%lum T:%s P:%s\n", (unsigned long)(e[i].secs / 60),
+                  joinValues(e[i].t, FingersController::SERVOS_SIZE).c_str(), joinValues(e[i].p, FingersController::SERVOS_SIZE).c_str());
   }
   p.end();
 }
 
 // ---------- Stiffness test (service command KTEST, research measurements) ----------
-// KTEST <servo> <start> <step> <steps>   servo: 1..5 (one finger; several fingers later)
+// KTEST <servo> <start> <step> <steps>   servo: ID (one finger; several fingers later)
 // Opens the hand, then closes ONLY the selected finger on the object with its torque limit
 // at <start>, then raises it by <step> for <steps> times. At every step
 // it waits until the servo is still and records the limit and the position. For every
@@ -413,7 +427,9 @@ void tlogShow() {
 // the result is the mean K. Limits are capped by the power preset (MAX_LOAD, TF_MAX_LOAD
 // for the thumb): use SUPPLY TEST for a wider range. Blocking test (a few seconds per
 // step); the safety check runs between steps and stops the test on a fault.
-static const char *KSERVO_NAME[6] = { "", "index", "middle", "ring+little", "thumb flexion", "thumb rotation" };
+static const char *KSERVO_NAME[FingersController::MAX_SERVOS + 1] = { "", "index", "middle",
+                                                                      FingersController::HAS_LITTLE_SERVO ? "ring" : "ring+little",
+                                                                      "thumb flexion", "thumb rotation", "little" };
 
 int g_kSettleMs = 1000;  // wait after the servo is still, before reading the position
 
@@ -425,19 +441,21 @@ int g_kSettleMs = 1000;  // wait after the servo is still, before reading the po
 // client at 10 Hz (fc.move: asynchronous, carrot, holding phase). Rolling wave like the
 // video of 29/11: every finger curls from open to <max> % (default 85) and back with a smooth
 // (raised cosine) profile, period <period> ms (default 1000); the wave runs from ring+little
-// to middle, index and thumb, a quarter period apart. Thumb rotation still at 50 %.
+// to middle, index and thumb, a quarter period apart. On a six-servo hand the little finger
+// leads the ring finger by an eighth of a period. Thumb rotation still at 50 %.
 // The hand opens at the end.
 void runWave(int seconds, int periodMs, int maxPct) {
   if (refuseIfNotCalibrated()) return;
   if (refuseIfHot(true)) return;
-  FingersController::VectorIdx IDXs[5] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle,
-                                            FingersController::VectorIdx::Ring, FingersController::VectorIdx::Thumb,
-                                            FingersController::VectorIdx::ThumbRot };
-  // wave order: ring+little first, then middle, index, thumb
-  const float phase[4] = { 0.50f, 0.25f, 0.0f, 0.75f };  // index, middle, ring, thumb
+  const int n = FingersController::SERVOS_SIZE;
+  const int rot = FingersController::VectorIdx::ThumbRot;
+  FingersController::VectorIdx IDXs[n];
+  for (int i = 0; i < n; i++) IDXs[i] = (FingersController::VectorIdx)i;
+  // index, middle, ring, thumb, thumb rotation (not used), little
+  const float phase[FingersController::MAX_SERVOS] = { 0.50f, 0.25f, 0.0f, 0.75f, 0.0f, 0.875f };
   const float T = periodMs / 1000.0f;
-  u16 Speed[5] = { 3000, 3000, 3000, 3000, 3000 };
-  u8 Acc[5] = { 0, 0, 0, 0, 0 };
+  u16 Speed[FingersController::MAX_SERVOS] = { 3000, 3000, 3000, 3000, 3000, 3000 };
+  u8 Acc[n] = {};
   g_out->printf("OK WAVE %d s at 10 Hz, period %d ms, max %d %%\n", seconds, periodMs, maxPct);
   unsigned long t0 = millis(), nextCmd = t0, nextSafety = t0 + 1000;
   int sent = 0;
@@ -447,13 +465,13 @@ void runWave(int seconds, int periodMs, int maxPct) {
     if ((long)(now - nextCmd) >= 0) {
       nextCmd += 100;
       float t = (now - t0) / 1000.0f;
-      u8 f[5];
-      for (int i = 0; i < 4; i++) {
+      u8 f[n];
+      for (int i = 0; i < n; i++) {
         float c = 0.5f * (1.0f - cosf(2.0f * PI * (t / T - phase[i])));  // 0 open .. 1 curled
         f[i] = (u8)(maxPct * c);
       }
-      f[4] = 50;
-      fc.move(5, IDXs, f, Speed, Acc);
+      f[rot] = 50;
+      fc.move(n, IDXs, f, Speed, Acc);
       sent++;
     }
     fc.holdUpdate();
@@ -467,18 +485,28 @@ void runWave(int seconds, int periodMs, int maxPct) {
     }
     delay(2);
   }
-  u8 open[5] = { 0, 0, 0, 0, 50 };
-  fc.move(5, IDXs, open, Speed, Acc);
+  u8 open[n] = {};
+  open[rot] = 50;
+  fc.move(n, IDXs, open, Speed, Acc);
   g_closurePercent = g_newClosurePercent = 0;
   g_out->printf(fault ? "WAVE STOPPED: safety fault after %d commands\n" : "WAVE END: %d commands\n", sent);
 }
 
 // ---------- Reversal latency sweep (service command SWEEP, diagnosis) ----------
-// With an object in the hand, for every speed/acceleration pair: close the 4 flexion servos
+// With an object in the hand, for every speed/acceleration pair: close the flexion servos
 // on the object at full torque (no hold), wait 2 s (the servo's internal setpoint reaches the
 // far goal), then command the opening and sample the positions every 10 ms for 2 s.
 // Per servo: delay = ms until it has opened 20 steps beyond its start, dip = steps it first
 // moved the closing way, open = ms until within 30 steps of the open goal (-1 = not reached).
+/// Column titles of SWEEP, one group per flexion servo.
+String sweepHeader() {
+  u8 ids[FingersController::FLEXION_SIZE];
+  FingersController::getFlexionIds(ids);
+  String text = "SWEEP spd acc";
+  for (u8 id : ids) text += " | id" + String(id) + (id == ids[0] ? " delay/dip/open" : "");
+  return text + "   (ms, steps, ms)";
+}
+
 void runSweep() {
   if (!g_calibrated) {
     reply("ERR NOT CALIBRATED: send CALIBRATE first");
@@ -486,17 +514,20 @@ void runSweep() {
   }
   static const u16 SPEEDS[] = { 0, 1000, 2000, 3000, 4000 };
   static const u8 ACCS[] = { 0, 50, 100, 200, 254 };
-  u8 ids[4] = { 1, 2, 3, 4 };
-  s16 closed[4], open[4];
-  for (int k = 0; k < 4; k++) {
-    closed[k] = fc.getPosFromFactor(k, 100);
-    open[k] = fc.getPosFromFactor(k, 0);
+  const int n = FingersController::FLEXION_SIZE;
+  u8 ids[n];
+  FingersController::getFlexionIds(ids);
+  s16 closed[n], open[n];
+  for (int k = 0; k < n; k++) {
+    int idx = fc.getVectorIndexByMotorID(ids[k]);
+    closed[k] = fc.getPosFromFactor(idx, 100);
+    open[k] = fc.getPosFromFactor(idx, 0);
   }
   const SafetyLimits &lim = fc.safetyLimits();
   int savedHold = lim.HOLD_LOAD;
   fc.setHoldLoad(1000);  // no holding phase during the sweep
-  fc.setMaxTorque(4, ids, (u16[]){ (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.TF_MAX_LOAD });
-  g_out->println("SWEEP spd acc | id1 delay/dip/open | id2 | id3 | id4   (ms, steps, ms)");
+  for (u8 id : ids) fc.setMaxTorque(id, id == FingersController::THUMB_ID ? lim.TF_MAX_LOAD : lim.MAX_LOAD);
+  g_out->println(sweepHeader());
   Preferences sw;  // results also kept in flash: SWEEP SHOW
   sw.begin("yhsweep", false);
   sw.clear();
@@ -504,32 +535,37 @@ void runSweep() {
   bool aborted = false;
   for (unsigned si = 0; si < sizeof(SPEEDS) / sizeof(SPEEDS[0]) && !aborted; si++) {
     for (unsigned ai = 0; ai < sizeof(ACCS) / sizeof(ACCS[0]) && !aborted; ai++) {
-      u16 spd[4] = { SPEEDS[si], SPEEDS[si], SPEEDS[si], SPEEDS[si] };
-      u8 acc[4] = { ACCS[ai], ACCS[ai], ACCS[ai], ACCS[ai] };
+      u16 spd[n], s0[n];
+      u8 acc[n], a0[n];
+      for (int k = 0; k < n; k++) {
+        spd[k] = SPEEDS[si];
+        acc[k] = ACCS[ai];
+        s0[k] = 2000;
+        a0[k] = 200;
+      }
       // open fully, at a known moderate speed
-      u16 s0[4] = { 2000, 2000, 2000, 2000 };
-      u8 a0[4] = { 200, 200, 200, 200 };
-      fc.rawGoals(4, ids, open, s0, a0);
+      fc.rawGoals(n, ids, open, s0, a0);
       delay(2500);
       // close on the object with the parameters under test, wait for the setpoint to arrive
-      fc.rawGoals(4, ids, closed, spd, acc);
+      fc.rawGoals(n, ids, closed, spd, acc);
       delay(2000);
       fc.safetyFeature();
       if (fc.anySafetyTripped()) {
         aborted = true;
         break;
       }
-      s16 start[4];
-      fc.readPositions(4, ids, start);
+      s16 start[n];
+      fc.readPositions(n, ids, start);
       // reversal: open
-      fc.rawGoals(4, ids, open, spd, acc);
+      fc.rawGoals(n, ids, open, spd, acc);
       unsigned long t0 = millis();
-      int delayMs[4] = { -1, -1, -1, -1 }, openMs[4] = { -1, -1, -1, -1 }, dip[4] = { 0, 0, 0, 0 };
+      int delayMs[n], openMs[n], dip[n] = {};
+      for (int k = 0; k < n; k++) delayMs[k] = openMs[k] = -1;
       while (millis() - t0 < 2000) {
-        s16 p[4];
-        fc.readPositions(4, ids, p);
+        s16 p[n];
+        fc.readPositions(n, ids, p);
         int t = millis() - t0;
-        for (int k = 0; k < 4; k++) {
+        for (int k = 0; k < n; k++) {
           int dirOpen = open[k] > start[k] ? 1 : -1;
           int moved = (p[k] - start[k]) * dirOpen;  // > 0 towards open
           if (-moved > dip[k]) dip[k] = -moved;
@@ -538,10 +574,10 @@ void runSweep() {
         }
         delay(10);
       }
-      char line[112];
-      snprintf(line, sizeof(line), "SWEEP %4u %3u | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d", SPEEDS[si],
-               ACCS[ai], delayMs[0], dip[0], openMs[0], delayMs[1], dip[1], openMs[1], delayMs[2], dip[2], openMs[2],
-               delayMs[3], dip[3], openMs[3]);
+      char line[128];  // 14 + 17 characters per servo
+      int len = snprintf(line, sizeof(line), "SWEEP %4u %3u", SPEEDS[si], ACCS[ai]);
+      for (int k = 0; k < n; k++)
+        len += snprintf(line + len, sizeof(line) - len, " | %4d/%3d/%4d", delayMs[k], dip[k], openMs[k]);
       g_out->println(line);
       char key[8];
       snprintf(key, sizeof(key), "r%d", row++);
@@ -704,6 +740,24 @@ bool parseIntStrict(const String &s, int minV, int maxV, int &value) {
   return true;
 }
 
+/// Parses integers in [minV, maxV] separated by spaces. Returns how many, -1 if one is not valid or there are more than maxCount.
+int parseIntList(const String &s, int minV, int maxV, int values[], int maxCount) {
+  int count = 0;
+  int pos = 0;
+  while (pos < (int)s.length()) {
+    if (s[pos] == ' ') {
+      pos++;
+      continue;
+    }
+    int end = s.indexOf(' ', pos);
+    if (end < 0) end = s.length();
+    if (count == maxCount || !parseIntStrict(s.substring(pos, end), minV, maxV, values[count])) return -1;
+    count++;
+    pos = end;
+  }
+  return count;
+}
+
 /// Parses "prefix int" strictly.
 bool parseOneArg(const String &line, const char *prefix, int minV, int maxV, int &value) {
   if (!line.startsWith(prefix)) return false;
@@ -727,7 +781,7 @@ void reply(const char *msg) {
 
 // ---------- Commands ----------
 
-/// FI/FM/FR/FT/RT: blocking move of one finger to factor 0..100.
+/// FI/FM/FR/FT/RT/FL: blocking move of one finger to factor 0..100.
 void moveFinger(FingersController::VectorIdx idx, int factor) {
   fc.moveUntilLoadLimitHit(idx, factor, 3073, 200);
 }
@@ -804,7 +858,7 @@ bool processServiceCommand(const String &cmd) {
     reply("OK TEST");
   } else if (cmd == "CALIBRATE") {
     doCalibrate();
-  } else if (parseOneArg(cmd, "SETCENTER ", 1, 5, a)) {
+  } else if (parseOneArg(cmd, "SETCENTER ", 1, FingersController::SERVOS_SIZE, a)) {
     fc.setCenterOfRange(a);
   } else if (cmd == "SUPPLY") {
     printPowerPresets();
@@ -822,20 +876,20 @@ bool processServiceCommand(const String &cmd) {
     }
   } else if (parseOneArg(cmd, "SETPINCH ", -40, 40, a)) {
     fc.setPinchOffset(a);
-  } else if (parseTwoArgs(cmd, "LIM ", 1, 5, 0, 1000, a, b)) {
+  } else if (parseTwoArgs(cmd, "LIM ", 1, FingersController::SERVOS_SIZE, 0, 1000, a, b)) {
     fc.setMaxTorque(a, b);
     reply("OK LIM");
   } else if (cmd.startsWith("KTEST ")) {
-    // KTEST <1..5> <start> <step> <steps>
+    // KTEST <id> <start> <step> <steps>
     int sel = -1, st = 0, sp = 0, ns = 0;
     String rest = cmd.substring(6);
     rest.trim();
     int settle = 1000;
     int nArgs = sscanf(rest.c_str(), "%d %d %d %d %d", &sel, &st, &sp, &ns, &settle);
     if (nArgs < 4) sel = -1;
-    if (sel < 1 || sel > 5 || st < 0 || st > 1000 || sp < 1 || sp > 500 || ns < 2 || ns > 20 || settle < 0 ||
+    if (sel < 1 || sel > FingersController::SERVOS_SIZE || st < 0 || st > 1000 || sp < 1 || sp > 500 || ns < 2 || ns > 20 || settle < 0 ||
         settle > 10000) {
-      reply("ERR KTEST <servo 1..5> <start 0..1000> <step 1..500> <steps 2..20> [settle ms 0..10000, default 1000]");
+      g_out->printf("ERR KTEST <servo 1..%d> <start 0..1000> <step 1..500> <steps 2..20> [settle ms 0..10000, default 1000]\n", FingersController::SERVOS_SIZE);
     } else {
       g_kSettleMs = settle;
       runKTest(sel, st, sp, ns);
@@ -858,7 +912,7 @@ bool processServiceCommand(const String &cmd) {
     printCycleLog();
   } else if (cmd.startsWith("CYCLE ")) {
     // Test only: endurance cycling, a seconds closed + a seconds open, b cycles, of the selected
-    // grasp or, with a third argument, of one servo only (1..5, e.g. 4 = thumb flexion, run-in)
+    // grasp or, with a third argument, of one servo only (ID, e.g. 4 = thumb flexion, run-in)
     int sv = 0, consumed = 0;
     int n = sscanf(cmd.c_str(), "CYCLE %d %d %d%n", &a, &b, &sv, &consumed);
     if (n < 3) {
@@ -867,8 +921,8 @@ bool processServiceCommand(const String &cmd) {
       n = sscanf(cmd.c_str(), "CYCLE %d %d%n", &a, &b, &consumed);
       if (n < 2) n = 0;
     }
-    if (n == 0 || (size_t)consumed != cmd.length() || a < 1 || a > 60 || b < 1 || b > 2000 || sv < 0 || sv > 5) {
-      reply("ERR CYCLE <s 1..60> <n 1..2000> [servo 1..5]");
+    if (n == 0 || (size_t)consumed != cmd.length() || a < 1 || a > 60 || b < 1 || b > 2000 || sv < 0 || sv > FingersController::SERVOS_SIZE) {
+      g_out->printf("ERR CYCLE <s 1..60> <n 1..2000> [servo 1..%d]\n", FingersController::SERVOS_SIZE);
       return true;
     }
     if (refuseIfNotCalibrated()) return true;
@@ -880,14 +934,14 @@ bool processServiceCommand(const String &cmd) {
     g_cycleOut = g_out;
     g_cycleNext = millis();
     g_cycleStartMs = millis();
-    for (int i = 0; i < 5; ++i) g_cycleMax[i] = -1;
+    for (int8_t &t : g_cycleMax) t = -1;
     cycleUpdateMax();
     cycleLogStart(a, b);
     g_cycleActive = true;
     if (sv) g_out->printf("CYCLE servo %d only\n", sv);
     g_out->printf("OK CYCLE %d s closed + %d s open, %d cycles; any command except INFO/TELEMETRY/SERVICE ON/CYCLE LOG stops it; record kept in flash, read it with CYCLE LOG\n", a, a, b);
     printCycleTemps("CYCLE");
-  } else if (parseOneArg(cmd, "REGS ", 1, 5, a)) {
+  } else if (parseOneArg(cmd, "REGS ", 1, FingersController::SERVOS_SIZE, a)) {
     // Diagnosis: every register 0..70 of one servo (EEPROM 0..39, RAM 40..70), one byte each.
     // Useful: 34 protective torque, 35 protection time, 36 overload torque, 40 torque enable,
     // 42-43 goal position, 48-49 torque limit, 65 status (fault bits), 66 moving.
@@ -919,7 +973,7 @@ bool processServiceCommand(const String &cmd) {
     Preferences sw;
     sw.begin("yhsweep", true);
     int n = sw.getInt("n", 0);
-    g_out->println("SWEEP spd acc | id1 delay/dip/open | id2 | id3 | id4   (ms, steps, ms)");
+    g_out->println(sweepHeader());
     for (int i = 0; i < n; i++) {
       char key[8];
       snprintf(key, sizeof(key), "r%d", i);
@@ -936,13 +990,19 @@ bool processServiceCommand(const String &cmd) {
     if (a > maxHold) a = maxHold;
     fc.setHoldLoad(a);
     g_out->printf("OK HOLD %d (until restart, not saved)\n", a);
-  } else if (parseTwoArgs(cmd, "MOVE ", 1, 5, 0, 4095, a, b)) {
+  } else if (parseTwoArgs(cmd, "MOVE ", 1, FingersController::SERVOS_SIZE, 0, 4095, a, b)) {
     fc.moveUntilLoadLimitHit(a, b, 2000, 200);
     reply("OK MOVE");
   } else {
     return false;
   }
   return true;
+}
+
+/// Commands that do not move the hand, accepted during an emergency stop.
+bool allowedWhileStopped(const String &cmd) {
+  return cmd.startsWith("INFO ") || cmd.startsWith("TELEMETRY ") || cmd.startsWith("SERVICE ") || cmd == "POS" || cmd == "HELP" ||
+         cmd == "SUPPLY" || cmd == "CYCLE LOG" || cmd == "TLOG SHOW";
 }
 
 /// Executes one command line of an authenticated or authenticating session. Order: AUTH/LOGOUT/SETPASS/PAIRING, authentication check, CYCLE stop, TELEMETRY, CALIBRATE, grasp, closure 0..100, ROS, FI..RT, INFO, POS, CONTROL, HELP, SERVICE ON, service commands.
@@ -960,6 +1020,25 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
 
   if (!session.authenticated) {
     reply("ERR AUTH REQUIRED");
+    return;
+  }
+
+  if (cmd == "STOP") {
+    fc.emergencyStop("STOP command");
+    return;
+  }
+  if (cmd == "RESET") {
+    if (!fc.emergencyStopped()) {
+      reply("OK RESET: was not stopped");
+    } else if (fc.resetEmergencyStop()) {
+      reply("OK RESET: send CALIBRATE before other movements");
+    } else {
+      reply("ERR RESET: still stopped");
+    }
+    return;
+  }
+  if (fc.emergencyStopped() && !allowedWhileStopped(cmd)) {
+    reply("ERR STOPPED: send RESET first");
     return;
   }
 
@@ -1002,54 +1081,56 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     return;
   }
 
-  // ROS a b c d e: all five values validated before any motion
+  // ROS a b c d e [f]: all values validated before any motion. Clients of the five-servo hand
+  // send no value for the little finger: it then follows the ring finger, as on that hand.
   if (cmd.startsWith("ROS ")) {
-    int v[5];
-    int consumed = 0;
-    int n = sscanf(cmd.c_str(), "ROS %d %d %d %d %d%n", &v[0], &v[1], &v[2], &v[3], &v[4], &consumed);
-    bool valid = (n == 5) && ((size_t)consumed == cmd.length());
-    for (int i = 0; valid && i < 5; ++i) {
-      if (v[i] < 0 || v[i] > 100) valid = false;
+    const int n = FingersController::SERVOS_SIZE;
+    int v[FingersController::MAX_SERVOS];
+    int count = parseIntList(cmd.substring(4), 0, 100, v, n);
+    if (FingersController::HAS_LITTLE_SERVO && count == n - 1) {
+      v[FingersController::VectorIdx::Little] = v[FingersController::VectorIdx::Ring];
+      count = n;
     }
-    if (!valid) {
+    if (count != n) {
       reply("ERR ROS");
       return;
     }
     if (refuseIfNotCalibrated()) return;
     bool rosCloses = false;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < n; ++i) {
       if (v[i] > g_lastRos[i]) rosCloses = true;
     }
     if (refuseIfHot(rosCloses)) return;
-    for (int i = 0; i < 5; ++i) g_lastRos[i] = v[i];
-    const u8 IDN = 5;
-    FingersController::VectorIdx IDXs[IDN] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle, FingersController::VectorIdx::Ring, FingersController::VectorIdx::Thumb, FingersController::VectorIdx::ThumbRot };
-    u8 Factor[IDN] = { (u8)v[0], (u8)v[1], (u8)v[2], (u8)v[3], (u8)v[4] };
-    u16 Speed[IDN] = { 3000, 3000, 3000, 3000, 3000 };
-    u8 Acc[IDN] = { 0, 0, 0, 0, 0 };  // 0 = maximum acceleration (SWEEP 28/11: shortest reversal delay)
-    fc.move(IDN, IDXs, Factor, Speed, Acc);  // async: holdUpdate() lowers the torque when the fingers stop
+    FingersController::VectorIdx IDXs[n];
+    u8 Factor[n];
+    u16 Speed[n];
+    u8 Acc[n] = {};  // 0 = maximum acceleration (SWEEP 28/11: shortest reversal delay)
+    for (int i = 0; i < n; ++i) {
+      g_lastRos[i] = v[i];
+      IDXs[i] = (FingersController::VectorIdx)i;
+      Factor[i] = v[i];
+      Speed[i] = 3000;
+    }
+    fc.move(n, IDXs, Factor, Speed, Acc);  // async: holdUpdate() lowers the torque when the fingers stop
     return;
   }
 
-  // Single finger moves (factor 0..100)
+  // Single finger moves (factor 0..100), in VectorIdx order
   {
-    static const char *FCMD[5] = { "FI ", "FM ", "FR ", "FT ", "RT " };
-    static const FingersController::VectorIdx FIDX[5] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle,
-                                                          FingersController::VectorIdx::Ring, FingersController::VectorIdx::Thumb,
-                                                          FingersController::VectorIdx::ThumbRot };
-    for (int f = 0; f < 5; ++f) {
+    static const char *FCMD[FingersController::MAX_SERVOS] = { "FI ", "FM ", "FR ", "FT ", "RT ", "FL " };
+    for (int f = 0; f < FingersController::SERVOS_SIZE; ++f) {
       if (parseOneArg(cmd, FCMD[f], 0, 100, a)) {
         if (refuseIfNotCalibrated()) return;
         if (refuseIfHot(a > g_lastFinger[f])) return;
         g_lastFinger[f] = a;
-        moveFinger(FIDX[f], a);
+        moveFinger((FingersController::VectorIdx)f, a);
         return;
       }
     }
   }
 
   // Read-only commands
-  if (parseOneArg(cmd, "INFO ", 1, 5, a)) {
+  if (parseOneArg(cmd, "INFO ", 1, FingersController::SERVOS_SIZE, a)) {
     int IDX = fc.getVectorIndexByMotorID(a);
     if (IDX < 0 || IDX >= FingersController::SERVOS_SIZE) {
       g_out->printf("ERR ID %d\n", a);
@@ -1060,11 +1141,12 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     return;
   }
   if (cmd == "POS") {
-    u8 IDN = 4;
-    u8 IDs[IDN] = { 1, 2, 3, 4 };
+    const u8 IDN = FingersController::FLEXION_SIZE;
+    u8 IDs[IDN];
+    FingersController::getFlexionIds(IDs);
     s16 pos[IDN];
     fc.readPositions(IDN, IDs, pos);
-    g_out->printf("Positions: %d %d %d %d\n", pos[0], pos[1], pos[2], pos[3]);
+    g_out->printf("Positions:%s\n", joinValues(pos, IDN).c_str());
     return;
   }
   // Holding phase behaviour of grasps and ROS (stored, kept after a restart)
@@ -1086,8 +1168,9 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     return;
   }
   if (cmd == "HELP") {
-    reply("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, ROS a b c d e, FI|FM|FR|FT|RT n, INFO id, POS, STOPONHIT [ON|OFF], CONTROL,");
-    reply("LOGOUT, SETPASS old new, PAIRING, UNPAIR ALL, SERVICE ON");
+    g_out->printf("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, %s n, INFO id, POS, STOPONHIT [ON|OFF], CONTROL,\n",
+                  FingersController::HAS_LITTLE_SERVO ? "ROS a b c d e [f], FI|FM|FR|FT|RT|FL" : "ROS a b c d e, FI|FM|FR|FT|RT");
+    reply("STOP, RESET, LOGOUT, SETPASS old new, PAIRING, UNPAIR ALL, SERVICE ON");
     return;
   }
 
@@ -1113,27 +1196,77 @@ void prepareGrasp() {
 
 /// Telemetry: ROSPOS, ROSLOAD, ROSVOLT, ROSTEMP, ROSAMPR lines (every 100 ms to authenticated channels with TELEMETRY ON).
 void sendRosFeedback(Stream &out) {
-  u8 factors[FingersController::SERVOS_SIZE];
-  s16 load[FingersController::SERVOS_SIZE];
-  u8 volt[FingersController::SERVOS_SIZE];
-  u8 temp[FingersController::SERVOS_SIZE];
-  s16 ampr[FingersController::SERVOS_SIZE];
+  const int n = FingersController::SERVOS_SIZE;
+  u8 factors[n];
+  s16 load[n];
+  u8 volt[n];
+  u8 temp[n];
+  s16 ampr[n];
   fc.readFeedback(load, volt, temp, ampr);
   if (g_calibrated) {
     fc.readFactors(factors);
-    out.printf("ROSPOS %d %d %d %d %d\n", factors[0], factors[1], factors[2], factors[3], factors[4]);
+    out.printf("ROSPOS%s\n", joinValues(factors, n).c_str());
   } else {
-    out.println("ROSPOS -1 -1 -1 -1 -1");  // positions unknown until CALIBRATE
+    int unknown[n];  // positions unknown until CALIBRATE
+    for (int &value : unknown) value = -1;
+    out.printf("ROSPOS%s\n", joinValues(unknown, n).c_str());
   }
-  out.printf("ROSLOAD %d %d %d %d %d\n", load[0], load[1], load[2], load[3], load[4]);
-  out.printf("ROSVOLT %d %d %d %d %d\n", volt[0], volt[1], volt[2], volt[3], volt[4]);
-  out.printf("ROSTEMP %d %d %d %d %d\n", temp[0], temp[1], temp[2], temp[3], temp[4]);
-  out.printf("ROSAMPR %d %d %d %d %d\n", ampr[0], ampr[1], ampr[2], ampr[3], ampr[4]);
+  out.printf("ROSLOAD%s\n", joinValues(load, n).c_str());
+  out.printf("ROSVOLT%s\n", joinValues(volt, n).c_str());
+  out.printf("ROSTEMP%s\n", joinValues(temp, n).c_str());
+  out.printf("ROSAMPR%s\n", joinValues(ampr, n).c_str());
 }
 
-/// Reads one line, trims it; lines longer than MAX_LINE_LEN are dropped.
-bool readLine(Stream &in, String &line) {
-  line = in.readStringUntil('\n');
+/// Telemetry to the authenticated sessions, every 100 ms.
+void telemetryUpdate() {
+  static unsigned long t_prev = millis();
+  if (millis() - t_prev <= 100) return;
+  t_prev = millis();
+  if (HandSecurity::bluetoothSession().authenticated && g_telemetryBt) sendRosFeedback(SerialBT);
+  if (HandSecurity::usbSession().authenticated && g_telemetryUsb) sendRosFeedback(Serial);
+}
+
+// Input that arrived while a movement blocked the main loop, executed afterwards.
+String g_heldUsb;
+String g_heldBt;
+const size_t MAX_HELD_LEN = 2048;
+
+/// Moves the input of an authenticated channel to @p held. Returns true if a line is "STOP".
+bool holdInput(Stream &in, const HandSecurity::Session &session, String &held) {
+  if (!session.authenticated) return false;
+  while (in.available()) {
+    if (held.length() >= MAX_HELD_LEN) held = "";  // a flood of old commands is worthless, STOP must get through
+    char c = in.read();
+    held += c;
+    if (c != '\n') continue;
+    int start = held.length() - 1;
+    while (start > 0 && held[start - 1] != '\n') start--;
+    String line = held.substring(start);
+    line.trim();
+    if (line == "STOP") return true;
+  }
+  return false;
+}
+
+/// Called by FingersController during a movement: telemetry, and STOP from any channel.
+bool whileMoving() {
+  telemetryUpdate();
+  bool stop = holdInput(Serial, HandSecurity::usbSession(), g_heldUsb);
+  stop = holdInput(SerialBT, HandSecurity::bluetoothSession(), g_heldBt) || stop;
+  if (stop) g_heldUsb = g_heldBt = "";  // commands sent before STOP must not run after it
+  return stop;
+}
+
+/// Reads one line, first from @p held, and trims it; lines longer than MAX_LINE_LEN are dropped.
+bool readLine(Stream &in, String &held, String &line) {
+  int end = held.indexOf('\n');
+  if (end >= 0) {
+    line = held.substring(0, end);
+    held = held.substring(end + 1);
+  } else {
+    line = held + in.readStringUntil('\n');
+    held = "";
+  }
   line.trim();
   if (line.length() > MAX_LINE_LEN) {
     line = "";
@@ -1157,8 +1290,9 @@ void printProvisioningHelp(Stream &out) {
 void readChannel(Stream &in, HandSecurity::Session &session, bool isUsb) {
   String lastPosCmd = "";
   String cmd;
-  while (in.available()) {
-    if (!readLine(in, cmd)) continue;
+  String &held = isUsb ? g_heldUsb : g_heldBt;
+  while (in.available() || held.length() > 0) {
+    if (!readLine(in, held, cmd)) continue;
     if (isUsb && HandSecurity::handleFactoryCommand(cmd, in)) continue;
     if (!HandSecurity::isProvisioned()) {
       printProvisioningHelp(in);  // any other line on an unprovisioned hand
@@ -1181,6 +1315,7 @@ void readChannel(Stream &in, HandSecurity::Session &session, bool isUsb) {
 
 /// Bluetooth link lost: ends service mode, cancels pending motion; the hand holds its position (an object is not released).
 void enterSafeStateAfterLinkLoss() {
+  g_heldBt = "";
   g_telemetryBt = true;  // default for the next connection
   g_serviceMode = false;
   gFsmState = FSM::Control;
@@ -1202,6 +1337,11 @@ void loop() {
 
   readChannel(Serial, HandSecurity::usbSession(), true);
   readChannel(SerialBT, HandSecurity::bluetoothSession(), false);
+
+  if (fc.emergencyStopped()) {
+    g_calibrated = false;
+    stopCycle("emergency stop");
+  }
 
   cycleUpdate();
   tlogUpdate();
@@ -1247,14 +1387,7 @@ void loop() {
     delay(10);
   }
 
-  // Telemetry only to authenticated sessions
-  static auto t_prev_ros_feedback = millis();
-  auto t_now_ros_feedback = millis();
-  if (t_now_ros_feedback - t_prev_ros_feedback > 100) {
-    if (HandSecurity::bluetoothSession().authenticated && g_telemetryBt) sendRosFeedback(SerialBT);
-    if (HandSecurity::usbSession().authenticated && g_telemetryUsb) sendRosFeedback(Serial);
-    t_prev_ros_feedback = t_now_ros_feedback;
-  }
+  telemetryUpdate();
 
   fc.holdUpdate();  // holding phase: lower torque once the fingers have stopped
 

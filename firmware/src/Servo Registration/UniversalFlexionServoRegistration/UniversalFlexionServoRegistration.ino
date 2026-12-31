@@ -7,7 +7,8 @@
 
 SMS_STS st;
 int ID_ChangeFrom = 1;  // Change the original servo ID, and the factory default is 1
-int ID_ChangeTo = -1;   // IndexFlexionServo: ID 1
+int ID_ChangeTo = -1;   // Asked at start: 1 index, 2 middle, 3 ring, 4 thumb flexion, 5 thumb rotation, 6 little
+const int ID_MAX = 6;   // Highest ID of the hand (six-servo version)
 int ans = -100;
 BluetoothSerial SerialBT;
 
@@ -38,7 +39,7 @@ void setup() {
   SerialBT.println("\n\nWARNING: This program will modify the ID of the connected servo and will configure its center of range to the current position!");
   SerialBT.println("WARNING: Connect only one servomotor to the logic board!");
 
-  while (ID_ChangeTo < 1) {
+  while (ID_ChangeTo < 1 || ID_ChangeTo > ID_MAX) {
     SerialBT.println("Which servo ID do you want to register?");
 
     while (!SerialBT.available())
@@ -47,8 +48,8 @@ void setup() {
     String cmd = SerialBT.readStringUntil('\n');
     if (cmd.length() > 0) {
       ID_ChangeTo = cmd.toInt();
-      if (ID_ChangeTo < 1) {
-        SerialBT.println("Please enter an ID > 0..");
+      if (ID_ChangeTo < 1 || ID_ChangeTo > ID_MAX) {
+        SerialBT.printf("Please enter an ID from 1 to %d..\n", ID_MAX);
       }
     }
   }
