@@ -134,3 +134,35 @@ THUMB_BAY_Z = -130.6
 # tubes must stay out of its way: x and z range of the servo, plus 0.5 mm.
 THUMB_SERVO_X = (-24.0, 1.7)
 THUMB_SERVO_Z = (-159.9, -113.6)
+
+# M3 screws that hold the fingers in their seats: x, z.
+SEAT_SCREWS = {
+    "index": (31.8, -54.58),
+    "middle": (12.16, -54.57),
+    "ring": (-9.1, -58.61),
+    "little": (-31.5, -68.71),
+}
+SEAT_SCREW_HOLE_DIAMETER = 3.3
+SEAT_SCREW_Y = (-9.0, 0.5)
+# In V1 the tab of the little finger ends higher than its screw hole in V2.
+SEAT_TAB_EXTENSION = {"little": 1.7}
+
+# Passages for the flexion tendons below the finger seats, relative to the seat screw:
+# y and height at the back and at the front, where the height is the same for all.
+FLEXION_BACK_Y = -8.0
+FLEXION_BACK_DROP = 13.0
+FLEXION_FRONT_Y = {"index": 3.0, "middle": 3.0, "ring": 3.5, "little": 3.5}
+FLEXION_FRONT_DROP = 8.0
+FLEXION_SEAT_DEPTH = 8.0  # the tube goes in from the back up to here
+FLEXION_TUBE_DIAMETER = 4.2
+FLEXION_TENDON_DIAMETER = 2.5
+FLEXION_PLATE_Y = 8.3  # hole in the plate in front of the finger
+FLEXION_PLATE_Z = (1.0, 12.0)
+
+# Screws of the rigid palm: mark in the skeleton, and the direction of the screw head.
+PALM_SCREWS = (
+    ((-37.0, 6.9, -69.9), "y"), ((-27.4, 18.3, -131.0), "y"),
+    ((28.6, 3.4, -132.4), "x"), ((41.0, 1.7, -56.6), "x"),
+)  # fmt: skip
+PALM_PILOT_DIAMETER = 1.6
+PALM_PILOT_DEPTH = 7.0

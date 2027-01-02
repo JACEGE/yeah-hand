@@ -63,6 +63,11 @@ Changed on 2026-12-27:
 - Both lower covers are 27 mm longer. The board holder is unchanged.
 - Both back covers have grooves on the inside for the tubes. In the original file
   the flexion tubes already cut into the upper one.
+- The passages for the flexion tendons below the finger seats are cut out, with a stop
+  for the tube at the back and a hole in the plate in front of each finger. The source
+  file does not have them. Changed on 2027-01-02, older skeletons have to be drilled.
+- The holes for the M3 finger screws are 3.3 mm wide instead of 2.9 mm, and the holes
+  for the palm screws are 7 mm deep instead of marks. Changed on 2027-01-02.
 - The source file is a left hand. The right hand is its mirror image. The servos
   are not mirrored but turned around, as in the index and middle bays of the
   original.
@@ -189,14 +194,19 @@ and need no multi-material printer.
 - The parts lie on the bed as they are printed. The fingers need only small supports from the bed,
   under the seat and the thumb; the palm needs tree supports.
 - The seat in the skeleton is the same as for the TPU fingers, so they can be exchanged later.
-- The palm has four holes for self-tapping screws M2x10. Hold it in place and use the
-  holes as a guide to drill 1.5 mm into the skeleton, about 4 mm deep. It only has marks there.
+- The palm has four holes for screws M2x10, which cut their thread in the skeleton.
+- Each seat has a canal for the extension tendon. The flexion tendon passes in front of it.
+- In V1 the tab of the little finger ends 1.1 mm higher than the screw hole of the V2
+  skeleton, so the rigid part has a longer tab. The TPU finger from V1 would need the same.
+- `rigid-*-1` from before 2027-01-02 lack these canals, and the two screw holes of
+  `rigid-thumb-1` were nearly closed. The parts 2 to 4 have not changed.
 - The rigid joints have no spring. The extension tendon alone opens the finger.
 - One tendon runs up the middle canal, through the hole in the tip to the back, and
   down again. Fix it at the tip so that it cannot slip.
 
 In the model the joints bend freely by 80, 80 and 60 degrees, and the thumb by 60 and
-65 degrees. The shapes come from the V1 files of Rebelia. Nothing has been printed yet.
+65 degrees. The shapes come from the V1 files of Rebelia. A first
+right hand has been printed, but it has not moved yet.
 
 ## Build the files yourself
 

@@ -9,6 +9,7 @@ left hand. The right hand is its mirror image.
 import sys
 from pathlib import Path
 
+import numpy as np
 from manifold3d import Manifold
 
 import dimensions as dim
@@ -140,6 +141,50 @@ def build_screw_pockets():
     )
 
 
+def build_flexion_passages():
+    """Passages from the back of the skeleton to the front of each finger.
+
+    The tube ends inside, only the tendon goes on to the front. The original file does
+    not have these passages.
+    """
+    cuts = []
+    for name, (x, z) in dim.SEAT_SCREWS.items():
+        back = np.array((x, dim.FLEXION_BACK_Y, z - dim.FLEXION_BACK_DROP))
+        front = np.array((x, dim.FLEXION_FRONT_Y[name], z - dim.FLEXION_FRONT_DROP))
+        along = (front - back) / np.linalg.norm(front - back)
+        outside = back - 10 * along
+        end = back + (dim.FLEXION_SEAT_DEPTH - dim.FLEXION_TUBE_DIAMETER / 2) * along
+        plate = [(x, dim.FLEXION_PLATE_Y, z + height) for height in dim.FLEXION_PLATE_Z]
+        cuts += [
+            rod(outside, front + 8 * along, dim.FLEXION_TENDON_DIAMETER),
+            rod(outside, end, dim.FLEXION_TUBE_DIAMETER),
+            rod(*plate, dim.FLEXION_TENDON_DIAMETER),
+        ]
+    return union(cuts)
+
+
+def build_seat_screw_holes():
+    """Widen the holes for the M3 finger screws, which were 2.9 mm in the original."""
+    y_min, y_max = dim.SEAT_SCREW_Y
+    return union(
+        [
+            rod((x, y_min, z), (x, y_max, z), dim.SEAT_SCREW_HOLE_DIAMETER)
+            for x, z in dim.SEAT_SCREWS.values()
+        ]
+    )
+
+
+def build_palm_pilots():
+    """Pilot holes for the screws of the rigid palm, the original has only marks."""
+    inwards = {"x": np.array((-1, 0, 0)), "y": np.array((0, -1, 0))}
+    return union(
+        [
+            rod(start, start + dim.PALM_PILOT_DEPTH * inwards[axis], dim.PALM_PILOT_DIAMETER)
+            for start, axis in dim.PALM_SCREWS
+        ]
+    )
+
+
 def build_skeleton(source):
     """Insert a copy of the shared bay below it."""
     original = load(source / "skeleton.stl")
@@ -171,7 +216,15 @@ def build_skeleton(source):
     # Only the thread of the loose holder lies inside of the skeleton.
     thread = extension.loose_holder_screw(dim.SCREW_HOLE_THREAD_DIAMETER)
     thread = thread.trim_by_plane((0, 1, 0), extension.LOOSE_HOLDER_FACE_Y - 0.1)
-    return solid - build_spool_recesses() - build_screw_pockets() - thread
+    cuts = [
+        build_spool_recesses(),
+        build_screw_pockets(),
+        build_flexion_passages(),
+        build_seat_screw_holes(),
+        build_palm_pilots(),
+        thread,
+    ]
+    return solid - union(cuts)
 
 
 def stretch_cover(shell):

@@ -15,7 +15,7 @@ from manifold3d import Manifold
 
 import dimensions as dim
 import extension
-from build import build_screw_pockets
+from build import build_flexion_passages, build_screw_pockets
 from geometry import above, between, down, load, mirror_side, rod, union
 
 MIN_GAP = 0.5  # mm
@@ -262,6 +262,23 @@ def check_groove_walls(name, original):
     report(f"{name}, wall under {MIN_WALL} mm", thin, "mm3", thin <= MAX_THIN_WALL)
 
 
+def check_finger_holes(skeleton):
+    """Check in the built mesh that tendons, tubes and screws of the fingers pass."""
+    passages = build_flexion_passages()
+    for name, (x, z) in dim.SEAT_SCREWS.items():
+        near = between(passages, z - 30, z + 20).trim_by_plane((1, 0, 0), x - 3)
+        near = near.trim_by_plane((-1, 0, 0), -x - 3)
+        seat = extension.PATHS[name].seat
+        probes = {
+            "flexion passage": near,
+            "seat screw": rod((x, -9, z), (x, 2, z), 3.1),
+            "extension hole": rod((*seat[:2], z), (*seat[:2], z + 12), 1.5 * dim.TENDON_DIAMETER),
+        }
+        for label, probe in probes.items():
+            blocked = (probe ^ skeleton).volume()
+            report(f"{name} {label}, blocked", blocked, "mm3", blocked < MAX_ADDED_OVERLAP)
+
+
 def main(source, stl_dir):
     source, stl_dir = Path(source), Path(stl_dir)
     parts = {}
@@ -299,6 +316,8 @@ def main(source, stl_dir):
         "mm3",
         difference < MAX_BAY_DIFFERENCE,
     )
+
+    check_finger_holes(skeleton)
 
     for name, servo in servo_bodies().items():
         overlap = (servo ^ skeleton).volume()

@@ -19,6 +19,8 @@ import numpy as np
 import trimesh
 from manifold3d import Manifold, Mesh
 
+import dimensions as dim
+from extension import PATHS
 from geometry import load, mirror_side
 
 BARREL_RADIUS = 3.2
@@ -30,6 +32,7 @@ THREAD_RADIUS, FREE_RADIUS, HEAD_RADIUS = 0.85, 1.1, 2.15
 HEAD_SEAT = 13.0  # from the side with the thread, for an M2x12 screw
 TENDON_HOLE_RADIUS = 1.05
 LUG_LENGTH = 5.0
+SEAT_TAB_TOP = 2.9  # above the seat screw, inside the slot of the plate
 SWEEP_STEP = 2  # degrees
 
 # Fingers: part name in V1, expected heights of the joints, y of the hinge axis.
@@ -53,15 +56,11 @@ THUMB_JOINTS = (3.6, 40.2)
 THUMB_LIMITS = (60, 65)
 THUMB_HALF_WIDTH = 9.0
 THUMB_TIP_HOLE = 47.0
+THUMB_SEAT_SCREWS = ((-6.9, -16.5), (6.9, -16.5))  # M3 through the base: x, z
 THUMB_AXIS = np.array((18.2, 2.2, 0))  # rotation of the thumb base, parallel to z
 THUMB_ROTATION = 80
 PALM_GAP = 0.3
 PALM_SCREW_RADIUS = 1.15  # M2 turns freely
-# Marks for the palm screws in the skeleton, and the direction of the screw head.
-PALM_SCREWS = (
-    ((-37.0, 6.9, -69.9), "y"), ((-27.4, 18.3, -131.0), "y"),
-    ((28.6, 3.4, -132.4), "x"), ((41.0, 1.7, -56.6), "x"),
-)  # fmt: skip
 
 
 def box(low, high):
@@ -73,8 +72,8 @@ def cylinder_x(x_min, x_max, y, z, radius):
     return body.rotate((0, 90, 0)).translate((x_min, y, z))
 
 
-def hole_y(x, z):
-    body = Manifold.cylinder(60, TENDON_HOLE_RADIUS, quality=32, center=True)
+def hole_y(x, z, radius=TENDON_HOLE_RADIUS):
+    body = Manifold.cylinder(60, radius, quality=32, center=True)
     return body.rotate((90, 0, 0)).translate((x, 0, z))
 
 
@@ -153,6 +152,20 @@ def joint_height(solid, expected):
     return float(heights[areas < areas.min() * 1.05].mean())
 
 
+def fit_seat(seat, name):
+    """Line up the screw hole with the skeleton and add the extension canal."""
+    x, z = dim.SEAT_SCREWS[name]
+    extension = dim.SEAT_TAB_EXTENSION.get(name, 0)
+    if extension:
+        # Only the tab is below the plate, so the plate itself stays as it is.
+        tab = seat ^ box((-99, -40, -99), (99, 40, z + SEAT_TAB_TOP))
+        seat += Manifold.batch_hull([tab, tab.translate((0, 0, -extension))])
+        seat -= hole_y(x, z, dim.SEAT_SCREW_HOLE_DIAMETER / 2)
+    x, y, z = PATHS[name].seat
+    canal = Manifold.cylinder(60, TENDON_HOLE_RADIUS, quality=32, center=True)
+    return seat - canal.translate((x, y, z))
+
+
 def build_finger(name, v1_dir, skeleton):
     file, expected = FINGERS[name]
     solid = outer_shell(v1_dir / f"{file} Flex.stl")
@@ -172,7 +185,7 @@ def build_finger(name, v1_dir, skeleton):
     for k, z in enumerate(joints):
         parts[k] = make_room(parts[k], parts[k + 1], FINGER_AXIS_Y, z, FINGER_LIMITS[k])
     near = skeleton ^ box((x_low - 3, -40, z_low - 3), (x_high + 3, 40, joints[0]))
-    parts[0] = with_gap(parts[0], near)
+    parts[0] = fit_seat(with_gap(parts[0], near), name)
     return [largest(part) for part in parts], joints
 
 
@@ -201,8 +214,12 @@ def build_thumb(source, v1_dir):
     half, (lower, upper) = THUMB_HALF_WIDTH, THUMB_JOINTS
     solid = close_back(solid, upper, -1.2, 4.5) ^ box((-half, -40, -40), (half, 40, 90))
     tongue ^= box((-half, -5, -30), (half, 5, -1))
+    tongue += tongue.translate((0, 0, 1.4))
+    # The shifted copies close most of the two screw holes, so cut them again.
+    for x, z in THUMB_SEAT_SCREWS:
+        tongue -= hole_y(x, z, dim.SEAT_SCREW_HOLE_DIAMETER / 2)
     parts = [
-        tongue + tongue.translate((0, 0, 1.4)),
+        tongue,
         solid ^ box((-99, -40, 0.4), (99, 40, upper - STOP_GAP)),
         solid ^ box((-99, -40, upper + STOP_GAP), (99, 40, 99)),
     ]
@@ -221,7 +238,7 @@ def palm_screw_holes():
     turns = {"x": (0, 90, 0), "y": (-90, 0, 0)}
     hole = Manifold.cylinder(15, PALM_SCREW_RADIUS, quality=32)
     return sum(
-        (hole.rotate(turns[axis]).translate(start) for start, axis in PALM_SCREWS),
+        (hole.rotate(turns[axis]).translate(start) for start, axis in dim.PALM_SCREWS),
         Manifold(),
     )
 
